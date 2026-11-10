@@ -44,6 +44,9 @@ local dns = import "dns.libsonnet";
                 VITE_FLOWS_ORG_ID: pim.flows.ORG_ID,
                 VITE_FLOWS_ENVIRONMENT: pim.flows.ENVIRONMENT,
                 VITE_FLOWS_API_URL: pim.flows.API_URL,
+                // Help panel clips and their manifest: a public-read bucket,
+                // so clips are replaced with `mc cp` and no rebuild.
+                HELP_MEDIA_BASE_URL: dns.s3_domain_scheme(config) + "/help-media",
                 SESSION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.session_secret)+envSource.secretKeyRef.withKey("password"),
             })
         ],
