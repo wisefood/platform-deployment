@@ -100,8 +100,12 @@ local secrets = import 'secrets.libsonnet';
         self.provisioning
         + {
             images: {
+                // API, UI and RECIPEWRANGLER are pinned to the builds deployed on
+                // 2026-12-14 (each tag is the source repo's short commit). On Docker
+                // Hub `:latest` points at other builds, so an apply with `:latest`
+                // would silently swap versions. Bump these tags to deploy.
                 POSTGRES:"wisefood/postgres:latest",
-                API: "wisefood/wisefood-api:latest",
+                API: "wisefood/wisefood-api:764b5b5",
                 MINIO:"stelareu/minio:latest",
                 KEYCLOAK:"wisefood/keycloak:latest",
                 KEYCLOAK_INIT:"wisefood/keycloak-init:latest",
@@ -109,9 +113,9 @@ local secrets = import 'secrets.libsonnet';
                 CATALOG: "wisefood/data-catalog:latest",
                 ELASTIC: "docker.elastic.co/elasticsearch/elasticsearch:8.14.3",
                 ELASTIC_INIT: "wisefood/elastic-init:latest",
-                UI: "wisefood/wisefood-ui:latest",
+                UI: "wisefood/wisefood-ui:9752dd3",
                 FOODSCHOLAR: "wisefood/foodscholar:latest",
-                RECIPEWRANGLER: "wisefood/recipe-wrangler:latest",
+                RECIPEWRANGLER: "wisefood/recipe-wrangler:47f3e3d",
                 RECIPEWRANGLER_DB: "wisefood/postgres-rw:patch",
                 FOODCHAT: "wisefood/foodchat:latest",
                 NEO4J: "wisefood/neo4j:latest",
