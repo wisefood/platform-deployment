@@ -100,8 +100,15 @@ local envSource = k.core.v1.envVarSource;
                 ADAPT_LLM_SOURCE: "groq",
                 ADAPT_LLM_MODEL: "openai/gpt-oss-120b",
                 NEO4J_URI: "bolt://neo4j:7687",
+                // The recipe graph lives in its own database on the shared
+                // Neo4j (FoodScholar keeps `neo4j`). Each data refresh loads into
+                // a new dated database and switches here, so the previous one
+                // stays as the rollback until it is dropped by hand.
+                NEO4J_DATABASE: "recipewrangler-20261211",
                 NEO4J_AUTH: envSource.secretKeyRef.withName(config.secrets.neo4j.neo4j_auth)+envSource.secretKeyRef.withKey("password"),
-	            NUTRITION_DB: "nutrients",
+                // Same pattern as the graph: the 2026-12-11 bundle restored into
+                // a new database; `nutrients_20261123` is the rollback.
+                NUTRITION_DB: "nutrients_20261211",
 		        NUTRITION_USER: "postgres",
                 RECIPE_CACHE_ENABLED: "true",
                 REDIS_URL: "redis://redis:6379",
