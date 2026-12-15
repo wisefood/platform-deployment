@@ -131,6 +131,11 @@ local geoip_fetcher(pim, config) =
                 GUEST_TTL_SECONDS: std.toString(pim.guest.TTL_SECONDS),
                 GUEST_MAX_ACTIVE: std.toString(pim.guest.MAX_ACTIVE),
             })
+            // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
+            // kubelet ranks this pod first for eviction whenever the node runs
+            // short of disk, whoever fills it (wnode04 evicted the API and
+            // RecipeWrangler that way). The request sits above what it uses.
+            + container.resources.withRequestsMixin({ "ephemeral-storage": "256Mi" })
             + container.withPorts([
                 containerPort.newNamed(pim.ports.API, "api"),
             ])

@@ -120,6 +120,11 @@ local envSource = k.core.v1.envVarSource;
                 NUTRITION_PROFILES_TABLE: "nutrients-recipe-profiles",
                 ELASTIC_URL: "http://elastic:"+std.toString(pim.ports.ELASTIC),
             })
+            // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
+            // kubelet ranks this pod first for eviction whenever the node runs
+            // short of disk, whoever fills it (wnode04 evicted the API and
+            // RecipeWrangler that way). The request sits above what it uses.
+            + container.resources.withRequestsMixin({ "ephemeral-storage": "1Gi" })
             + container.withPorts([
                 containerPort.newNamed(pim.ports.RECIPEWRANGLER, "fs"),
             ]),
