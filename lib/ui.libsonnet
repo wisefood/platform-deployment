@@ -23,6 +23,11 @@ local dns = import "dns.libsonnet";
 
         deployment: deploy.new(name="wisefood-ui", containers=[
             container.new("ui", pim.images.UI)
+            // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
+            // kubelet ranks this pod first for eviction whenever the node runs
+            // short of disk, whoever fills it (wnode04 evicted the API and
+            // RecipeWrangler that way). The request sits above what it uses.
+            + container.resources.withRequestsMixin({ "ephemeral-storage": "64Mi" })
             + container.withPorts([
                 containerPort.newNamed(pim.ports.UI, "ui"),
             ])

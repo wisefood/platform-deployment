@@ -161,7 +161,7 @@ local dns = import "dns.libsonnet";
             // cache and a pool of model clients — and CPU is deliberately
             // burstable, because a planning turn is mostly waiting on Groq and
             // RecipeWrangler rather than computing.
-            + container.resources.withRequests({ cpu: "100m", memory: "512Mi" })
+            + container.resources.withRequests({ cpu: "100m", memory: "512Mi", "ephemeral-storage": "256Mi" })  // disk: see api.libsonnet
             + container.resources.withLimits({ memory: "1Gi" }),
         ],
         podLabels={
