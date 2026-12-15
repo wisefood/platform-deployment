@@ -113,7 +113,7 @@ local secrets = import 'secrets.libsonnet';
                 CATALOG: "wisefood/data-catalog:latest",
                 ELASTIC: "docker.elastic.co/elasticsearch/elasticsearch:8.14.3",
                 ELASTIC_INIT: "wisefood/elastic-init:latest",
-                UI: "wisefood/wisefood-ui:9752dd3",
+                UI: "wisefood/wisefood-ui:179120e",
                 FOODSCHOLAR: "wisefood/foodscholar:latest",
                 RECIPEWRANGLER: "wisefood/recipe-wrangler:47f3e3d",
                 RECIPEWRANGLER_DB: "wisefood/postgres-rw:patch",
