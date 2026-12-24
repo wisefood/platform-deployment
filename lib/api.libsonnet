@@ -148,14 +148,30 @@ local geoip_fetcher(pim, config) =
                 GUEST_ENABLED: std.toString(pim.guest.ENABLED),
                 GUEST_TTL_SECONDS: std.toString(pim.guest.TTL_SECONDS),
                 GUEST_MAX_ACTIVE: std.toString(pim.guest.MAX_ACTIVE),
-                // Production surface (audit GW-14): no interactive API docs or
-                // schema, and no development origins in CORS (the UI is served
-                // from this same origin and needs none). The gateway does not
-                // read such flags yet: its docs are always on and its CORS
-                // list hard-codes http://localhost:3000. Uncomment once the
-                // gateway change ships, after checking the names against it:
-                // DOCS_ENABLED: "false",
-                // CORS_ALLOWED_ORIGINS: "",
+                // Production surface (audit GW-14, wisefood-api#4): no
+                // interactive API docs or schema (off unless "true"; set
+                // explicitly), and CORS limited to the app's own origin. The
+                // gateway's built-in default still names dev.wisefood.gr.
+                // Builds before #4 ignore both; the ingress blocks /rest/docs,
+                // /rest/redoc and /rest/openapi.json for them meanwhile.
+                API_DOCS_ENABLED: "false",
+                CORS_ORIGINS: dns.root_domain_scheme(config),
+                // Recipe image previews (GW-2): #4 serves /images/preview only
+                // on a signed link or with a token. The UI build in production
+                // still requests unsigned previews; its fix (signing through
+                // POST /images/preview/sign) is in progress. Until that UI is
+                // live, keep anonymous previews on, or cards fall back to the
+                // original image URL (slower, nothing broken). Remove this
+                // line once the signing UI is deployed. The preview fetcher's
+                // other guards (public addresses only, size and time caps)
+                // apply either way.
+                IMAGE_PREVIEW_ALLOW_ANONYMOUS: "true",
+                // Guest claim (GW-15): #4 marks a claimed guest's email as
+                // needing verification (GUEST_CLAIM_REQUIRE_EMAIL_VERIFICATION,
+                // default true, left at the default). This depends on
+                // Keycloak's realm SMTP working (mail.wisefood.gr, smtp-pass):
+                // without it, a claimed guest can never sign in again. If mail
+                // breaks, set it to "false" here until it is fixed.
                 //
                 // Client address (GW-9): the gateway's TRUSTED_PROXY_CIDRS
                 // defaults to the private ranges, which covers the ingress
