@@ -129,11 +129,29 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withRestartPolicy("Never"),
 
 
+        // What the Keycloak bootstrap job (the only user of this account)
+        // does with the API: for each confidential client it creates
+        // kc-<client>-secret, or, if it exists, replaces it (create, then
+        // update on a 409; core-components keycloak-init/run.py). Nothing
+        // else: no reads, lists, deletes or ConfigMaps (audit IN-19). Until
+        // 24 Dec 2026 it could read and rewrite every Secret in wf-prod.
+        //
+        // `create` cannot be limited by name (the name is not known when it
+        // is authorised), so the job can still add new Secrets; it can no
+        // longer read or overwrite any other.
         initrbac: rbac.namespacedRBAC("sysinit", [
-            rbac.resourceRule(
-                ["create","get","list","update","delete"],
-                [""],
-                ["secrets","configmaps"])
+            rbac.resourceRule(["create"], [""], ["secrets"]),
+            rbac.resourceRule(["update"], [""], ["secrets"])
+            + { resourceNames: [
+                "kc-" + client + "-secret"
+                for client in [
+                    pim.keycloak.KC_WISEFOOD_PRIVATE_CLIENT_ID,
+                    pim.keycloak.KC_FOODSCHOLAR_CLIENT_ID,
+                    pim.keycloak.KC_RECIPEWRANGLER_CLIENT_ID,
+                    pim.keycloak.KC_FOODCHAT_CLIENT_ID,
+                    pim.keycloak.KC_MINIO_CLIENT_ID,
+                ]
+            ] },
         ]),
     }
 }
