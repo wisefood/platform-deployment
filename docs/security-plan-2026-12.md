@@ -36,7 +36,12 @@ K="kubectl --context k8s-w -n wf-prod"
 | wisefood-api, recipewrangler, foodscholar | new optional `RECIPEWRANGLER_ASSERTION_SECRET` / `FOODSCHOLAR_ASSERTION_SECRET` | yes |
 | wisefood-api | `ANALYTICS_KEEP_FULL_IP=false` (AN-4) | yes |
 | Ingress `wisefood` | keeps the UI paths only, 10m bodies, request buffering on | no |
-| Ingresses `wisefood-rest`, `-rest-images`, `-dc`, `-dc-upload` (new) | /rest 2m, POST /rest/api/v1/images 8m, /dc 10m, /dc/api/v1/artifacts/upload 1100m streamed (IN-16, GW-1, AN-3) | no |
+| Ingresses `wisefood-rest`, `-rest-large`, `-dc`, `-dc-upload` (new) | /rest 2m; 8m for POST /rest/api/v1/images and the console's bulk recipe disable/enable; /dc 10m; /dc/api/v1/artifacts/upload 1100m streamed (IN-16, GW-1, AN-3) | no |
+| Ingress `wisefood-internal-only` (new) | 403 from outside for `/rest/api/v1/analytics/internal/`, `/rest/api/v1/analytics/runtime-flags`, `/dc/api/v1/system/mtm`, and the docs, redoc and openapi.json of /rest and /dc (AN-11, DC-2, GW-14, DC-4) | no |
+| wisefood-api | `API_DOCS_ENABLED=false`, `CORS_ORIGINS` = the app's own origin, `IMAGE_PREVIEW_ALLOW_ANONYMOUS=true` until the UI signs previews (wisefood-api#4) | yes |
+| recipewrangler, foodscholar | readiness on `/ready` (RecipeWrangler-Backend#26) and `/health/ready` (foodscholar#3); liveness on `/health` and `/health/live`; FoodScholar `DEBUG=false`. **These routes exist only in those builds: deploy the image and its probes together** | yes |
+| foodchat | Langfuse keys and address removed: the address does not resolve, and without it the SDK would default to Langfuse Cloud. In-code prompts are used | yes |
+| data-catalog | `strategy: Recreate` (wisefood-data-api#1): old and new pods never overlap, so each deploy is a short /dc outage | yes |
 | Ingress `kc-auth` (new) | 10 req/s per client on Keycloak's token and login-actions endpoints | no |
 | Ingress `s3`, three PVCs | the repo now records the live values (600 s timeouts, expanded sizes). No change on the cluster | no |
 | Role `sysinit` | only `create` secrets and `update` the five `kc-*-secret` (IN-19) | no |
@@ -101,6 +106,20 @@ Order once the Secrets exist: **gateway first, then the backends**. A gateway
 that signs is harmless to a backend that does not check yet. A backend that
 checks before the gateway signs would reject every request.
 
+- **FoodChat:** its new build (foodchat#3) fails readiness without
+  `foodchat-assertion-secret`, so the Secret must exist before that image
+  rolls out; otherwise the rollout stalls on the old pod.
+- **RecipeWrangler** (#26) verifies as soon as it starts with the Secret
+  present. Roll it after the gateway build that signs (wisefood-api#4), or
+  console writes get 401 (reads keep working).
+- **FoodScholar** (#3) verifies as soon as it starts with the Secret present.
+  FoodChat's questions to FoodScholar carry the gateway's assertion only
+  through FoodChat's relay (foodchat#3). So roll FoodScholar after both the
+  signing gateway and the relaying FoodChat, or FoodChat's member-scoped
+  questions get 403. Quick rollback:
+  `$K set env deploy/foodscholar FOODSCHOLAR_ASSERTION_SECRET-`, which turns
+  verification off until the next apply.
+
 ### A.2 No-restart objects
 
 ```sh
@@ -126,6 +145,13 @@ tk apply environments/wf-prod -t 'ingress/wisefood$'
 tk apply environments/wf-prod -t 'ingress/wisefood-.*' -t ingress/kc-auth
 ```
 
+`wisefood-internal-only` comes with the second command. After it:
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://demo.wisefood-project.eu/rest/docs                              # 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://demo.wisefood-project.eu/dc/api/v1/system/mtm          # 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://demo.wisefood-project.eu/rest/api/v1/analytics/internal/events  # 403
+```
+
 Checks:
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' https://demo.wisefood-project.eu/rest/api/v1/system/ping   # 200
@@ -136,7 +162,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://demo.wisefood-project.eu/app/  
 ```
 Then sign in through the UI, and as an expert upload a small artifact and an image.
 
-Rollback: `$K delete ingress wisefood-rest wisefood-rest-images wisefood-dc wisefood-dc-upload kc-auth`,
+Rollback: `$K delete ingress wisefood-rest wisefood-rest-large wisefood-dc wisefood-dc-upload wisefood-internal-only kc-auth`,
 then apply `ingress/wisefood` from `origin/main`.
 
 ### A.4 Stateless Deployments (no window needed)
@@ -160,8 +186,18 @@ tk apply environments/wf-prod -t cronjob/analytics-retention
   should show `"member_assertions": "enforced"`. Then send one chat turn through
   the UI. A 401 on every FoodChat call means the two sides hold different keys:
   restart wisefood-api.
-- **recipewrangler.** Readiness waits 60 s by design (warm-up). Expect the
-  rollout to take 2-3 minutes.
+- **recipewrangler** and **foodscholar.** Their readiness routes (`/ready`,
+  `/health/ready`) exist only from RecipeWrangler-Backend#26 and foodscholar#3.
+  Apply these Deployments together with those images (bump the image in the
+  same change). With an older image the new pod never becomes ready, and the
+  rollout stalls on the old pod, harmlessly. RecipeWrangler becomes ready
+  only once its warm-ups finish: allow several minutes on a cold db-rw cache.
+- **data-catalog** uses `Recreate`: the old pod stops before the new one
+  starts, so /dc is down until the new pod is ready (about a minute with
+  #2's baked-in model). Do it when no expert is editing.
+- **Image previews.** `IMAGE_PREVIEW_ALLOW_ANONYMOUS=true` keeps the deployed
+  UI's unsigned recipe-image previews working with the new gateway. Remove it
+  once the UI that signs previews is live.
 - **keycloak.** The startup probe allows 10 minutes. Two Keycloak pods overlap
   for a moment; sessions survive (they are in the database and the cache).
 - **redis** goes last and on its own. Its restart empties the caches and the
@@ -260,25 +296,14 @@ client secret. Self-registration and guests live in the same realm.
 
 **Phase 0: no migration, this week.**
 
-1. Close the token handout at the edge, if nothing outside the cluster uses it.
-   Internal callers reach the catalog at `http://data-catalog:8000`, not
-   through the ingress. First check the controller's access log for external
-   use:
-   ```sh
-   kubectl --context k8s-w -n ingress-nginx logs ds/ingress-nginx-controller --since=168h | grep -c 'POST /dc/api/v1/system/mtm'
-   ```
-   If the count is 0, add to `lib/ingress.libsonnet` an Ingress that answers
-   403 to everyone (an allowlist of only loopback works without snippets):
-   ```jsonnet
-   ingress_dc_internal_only: ingress(pim, config, "wisefood-dc-internal",
-       annotations = app_annotations + body("1m") + {
-           "nginx.ingress.kubernetes.io/whitelist-source-range": "127.0.0.1/32" },
-       host = dns.root_domain(config),
-       paths = [["/dc(/)(api/v1/system/(mtm|login))$", "ImplementationSpecific", "data-catalog", "catalog-dc"]],
-       tls_name = tls_secret_name(pim, "wisefood"), issue_cert = false),
-   ```
-   The catalog fix (DC-2: return the caller's own token) belongs to the data
-   catalog's own change.
+1. Close the token handout at the edge: **done in this branch**. The
+   `wisefood-internal-only` Ingress refuses `/dc/api/v1/system/mtm` from
+   outside; internal callers use `http://data-catalog:8000`. The catalog's
+   own fix (wisefood-data-api#2) returns the caller's own token instead.
+   `/dc/api/v1/system/login` and the gateway's `/rest/api/v1/system/mtm`
+   stay open, because external SDK users call them. Check the controller's
+   access log before closing either:
+   `kubectl --context k8s-w -n ingress-nginx logs ds/ingress-nginx-controller --since=168h | grep -c '/system/login'`.
 2. Take super-admin away from the wisefood-api service account. Give it the
    `master-realm` client roles `manage-users`, `view-users` and `query-users`,
    then remove the realm role `admin`. Run this in a Keycloak admin shell (the
@@ -803,10 +828,15 @@ the dumps off it (B.6).
 
 ### B.17 GW-14 and GW-9: gateway settings
 
-- **GW-14.** Once the gateway reads flags for API docs and CORS origins,
-  uncomment them in `lib/api.libsonnet` with the names the gateway uses (no
-  docs, no `localhost` or `dev.` origins in production). The data catalog has
-  the same two issues (DC-4, DC-7).
+- **GW-14.** Done in this branch: `API_DOCS_ENABLED=false` and
+  `CORS_ORIGINS` set to the app's own origin (wisefood-api#4), and the ingress
+  refuses /rest and /dc docs for the builds that still serve them. The data
+  catalog's #2 turns its docs off itself and narrows CORS by default.
+- **Langfuse.** The gateway and FoodScholar still carry the dead Langfuse
+  address and the keys. They have the same problem as FoodChat: every call
+  waits on an address that does not answer, and the SDK defaults to Langfuse
+  Cloud if only the address is removed. Either restore a reachable Langfuse,
+  or remove all three settings there too, as was done for FoodChat.
 - **GW-9.** The ingress side is recorded in `lib/ingress.libsonnet`: with the
   controller defaults, `X-Forwarded-For` holds exactly the peer address. Keep
   `use-forwarded-headers` off in the controller ConfigMap
