@@ -50,10 +50,23 @@ local dns = import "dns.libsonnet";
                 // that ordering.
                 DATABASE_PASSWORD: envSource.secretKeyRef.withName(config.secrets.db.system)+envSource.secretKeyRef.withKey("password"),
                 DATABASE_URL: "postgresql://"+pim.db.WISEFOOD_USER+":$(DATABASE_PASSWORD)@"+pim.db.POSTGRES_HOST+":"+std.toString(pim.ports.DB)+"/"+pim.db.FOODCHAT_DB,
-                // Langfuse tracing (same wiring as foodscholar.libsonnet)
-                LANGFUSE_PUBLIC_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_public_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
-                LANGFUSE_SECRET_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_secret_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
-                LANGFUSE_BASE_URL: pim.langfuse.LANGFUSE_BASE_URL,
+                // Langfuse: OFF for now (24 Dec 2026, audit FC-6). The address
+                // in pim.langfuse (langfuse-web.langfuse.svc.cluster.local) does
+                // not resolve on k8s-w: there is no langfuse namespace any more,
+                // and langfuse.wisefood.gr resolves but does not answer. Every
+                // prompt fetch waited on that dead host.
+                //
+                // The two keys go too, not only the address: FoodChat traces
+                // whenever both keys are set, and with no address the Langfuse
+                // SDK defaults to Langfuse Cloud, which would send full prompts
+                // (members' health context) to a third party. Without the keys,
+                // tracing is off and FoodChat uses its in-code prompts.
+                //
+                // To turn it back on, deploy Langfuse where the cluster can
+                // reach it, then restore all three:
+                // LANGFUSE_PUBLIC_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_public_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                // LANGFUSE_SECRET_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_secret_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                // LANGFUSE_BASE_URL: pim.langfuse.LANGFUSE_BASE_URL,
                 // Models. Every model the app talks to is named here; nothing is
                 // hardcoded in the image (same rule as foodscholar.libsonnet).
                 // Groq shut down llama-3.3-70b-versatile and llama-3.1-8b-instant
@@ -151,6 +164,11 @@ local dns = import "dns.libsonnet";
             // optional dependencies, so a RecipeWrangler blip does not pull the
             // whole chat out of the load balancer. Boot runs migrations and
             // builds four services, hence the initial delay.
+            //
+            // From foodchat#3 on it also fails while member_assertions is
+            // "missing" (no FOODCHAT_ASSERTION_SECRET): a build deployed
+            // without the Secret never takes traffic and the rollout stalls
+            // on the old pod, by design. Create the Secret first.
             + container.readinessProbe.httpGet.withPath("/foodchat/ready")
             + container.readinessProbe.httpGet.withPort(pim.ports.FOODCHAT)
             + container.readinessProbe.withInitialDelaySeconds(10)
