@@ -148,6 +148,21 @@ local geoip_fetcher(pim, config) =
                 GUEST_ENABLED: std.toString(pim.guest.ENABLED),
                 GUEST_TTL_SECONDS: std.toString(pim.guest.TTL_SECONDS),
                 GUEST_MAX_ACTIVE: std.toString(pim.guest.MAX_ACTIVE),
+                // Production surface (audit GW-14): no interactive API docs or
+                // schema, and no development origins in CORS (the UI is served
+                // from this same origin and needs none). The gateway does not
+                // read such flags yet: its docs are always on and its CORS
+                // list hard-codes http://localhost:3000. Uncomment once the
+                // gateway change ships, after checking the names against it:
+                // DOCS_ENABLED: "false",
+                // CORS_ALLOWED_ORIGINS: "",
+                //
+                // Client address (GW-9): the gateway's TRUSTED_PROXY_CIDRS
+                // defaults to the private ranges, which covers the ingress
+                // controller (hostNetwork on wnode07, 192.168.0.4, reaching
+                // pods from 10.244.5.0/24) — and also every other pod, since
+                // nothing yet stops a pod in any namespace calling the gateway
+                // directly. Narrow it once NetworkPolicies are enforced (IN-4).
             })
             // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
             // kubelet ranks this pod first for eviction whenever the node runs
