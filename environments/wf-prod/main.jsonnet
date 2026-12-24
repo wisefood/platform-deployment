@@ -105,7 +105,7 @@ local secrets = import 'secrets.libsonnet';
                 // Hub `:latest` points at other builds, so an apply with `:latest`
                 // would silently swap versions. Bump these tags to deploy.
                 POSTGRES:"wisefood/postgres:latest",
-                API: "wisefood/wisefood-api:271bdc3",
+                API: "wisefood/wisefood-api:f2d195e",
                 MINIO:"stelareu/minio:latest",
                 KEYCLOAK:"wisefood/keycloak:latest",
                 KEYCLOAK_INIT:"wisefood/keycloak-init:latest",
@@ -113,9 +113,9 @@ local secrets = import 'secrets.libsonnet';
                 CATALOG: "wisefood/data-catalog:latest",
                 ELASTIC: "docker.elastic.co/elasticsearch/elasticsearch:8.14.3",
                 ELASTIC_INIT: "wisefood/elastic-init:latest",
-                UI: "wisefood/wisefood-ui:01436fe",
+                UI: "wisefood/wisefood-ui:f9bdaf6",
                 FOODSCHOLAR: "wisefood/foodscholar:latest",
-                RECIPEWRANGLER: "wisefood/recipe-wrangler:8f5355f",
+                RECIPEWRANGLER: "wisefood/recipe-wrangler:ea67f34",
                 RECIPEWRANGLER_DB: "wisefood/postgres-rw:patch",
                 FOODCHAT: "wisefood/foodchat:latest",
                 NEO4J: "wisefood/neo4j:latest",
