@@ -14,9 +14,11 @@ local envSource = k.core.v1.envVarSource;
 
 {
     generate_manifest(pim, config):  {
+        // 20Gi: the live volume was expanded from 8Gi. A claim cannot
+        // shrink, so the old figure made every apply of it fail.
         pvc_elastic_storage: pvol.pvcWithDynamicStorage(
             "elastic-storage",
-            "8Gi",
+            "20Gi",
             pim.dynamic_volume_storage_class,
         ),
 

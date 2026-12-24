@@ -142,6 +142,10 @@ local body(size) = { "nginx.ingress.kubernetes.io/proxy-body-size": size };
                 "nginx.ingress.kubernetes.io/proxy-chunked-transfer-encoding": "off",
                 "nginx.ingress.kubernetes.io/proxy-set-header": "Host $http_host; X-Real-IP $remote_addr; X-Forwarded-For $proxy_add_x_forwarded_for; X-Forwarded-Proto $scheme;",
                 "nginx.ingress.kubernetes.io/proxy-set-headers": "Connection '';",
+                // Set on the live Ingress for multi-GB `mc` transfers and
+                // missing here, so an apply would have dropped them.
+                "nginx.ingress.kubernetes.io/proxy-read-timeout": "600",
+                "nginx.ingress.kubernetes.io/proxy-send-timeout": "600",
             },
             host = dns.s3_domain(config),
             paths = [

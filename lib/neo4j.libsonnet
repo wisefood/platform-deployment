@@ -19,9 +19,10 @@ local envSource = k.core.v1.envVarSource;
 {
     generate_manifest(pim,config): {
 
+        // 10Gi: expanded live from 5Gi (see lib/elastic.libsonnet).
         neo4j_pvc: pvol.pvcWithDynamicStorage(
             "neo4j-storage", 
-            "5Gi", 
+            "10Gi", 
             pim.dynamic_volume_storage_class),
 
         statefulset: stateful.new(name="neo4j", containers=[

@@ -15,9 +15,10 @@ local dns = import "dns.libsonnet";
 
 {
     generate_manifest(pim, config):  {
+        // 15Gi: expanded live from 12Gi (see lib/elastic.libsonnet).
         pvc_minio_storage: pvol.pvcWithDynamicStorage(
             "minio-storage",
-            "12Gi",
+            "15Gi",
             pim.dynamic_volume_storage_class,),
 
         minio_deployment: stateful.new(name="minio", containers=[
