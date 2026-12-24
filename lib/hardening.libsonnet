@@ -75,8 +75,9 @@ local seccomp = { seccompProfile: { type: "RuntimeDefault" } };
     // the shutdown and be killed uncleanly at the end of the grace period.
     NEO4J_CAPS:: self.POSTGRES_CAPS + ["KILL"],
     // nginx: the master (root) creates its temp directories and chowns them
-    // to the `nginx` user, binds :80, then starts workers as `nginx`.
-    NGINX_CAPS:: ["CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID", "NET_BIND_SERVICE"],
+    // to the `nginx` user, binds :80, then starts workers as `nginx` and
+    // signals them to stop or reload (KILL, for the same reason as Neo4j).
+    NGINX_CAPS:: ["CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID", "NET_BIND_SERVICE", "KILL"],
     // MinIO runs as root and never switches user. It needs no capability
     // for files it created itself; DAC_OVERRIDE/FOWNER/CHOWN stay so that an
     // object restored onto the volume by some other uid is still readable.

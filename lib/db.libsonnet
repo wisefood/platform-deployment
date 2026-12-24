@@ -103,6 +103,7 @@ local DB_CONFIG(pim) = {
                 readiness=hardening.exec(["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]) + hardening.timing(10, 3, 5),
                 liveness=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 6, 5),
             )
+            + hardening.securityContext.rootDropsPriv(hardening.POSTGRES_CAPS)
 
             + container.withVolumeMounts([
                 volumeMount.new("postgres-storage-vol", "/var/lib/postgresql/data", false)
@@ -114,7 +115,8 @@ local DB_CONFIG(pim) = {
         })
         + stateful.spec.template.spec.withVolumes([
             vol.fromPersistentVolumeClaim("postgres-storage-vol", "postgres-storage")
-        ]),
+        ])
+        + hardening.noServiceAccountToken(stateful),
 
         postgres_svc: svcs.headlessService.new("db", "postgres", pim.ports.DB)
 

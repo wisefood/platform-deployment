@@ -81,12 +81,15 @@ local KEYCLOAK_CONFIG(pim,config) = {
                 startup=hardening.http("/health/started", 9000) + hardening.timing(10, 60, 5),
                 readiness=hardening.http("/health/ready", 9000) + hardening.timing(10, 3, 5),
                 liveness=hardening.http("/health/live", 9000) + hardening.timing(20, 6, 5),
-            ),
+            )
+            // The image runs as uid 1000.
+            + hardening.securityContext.nonRoot(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'kc',
         'app.kubernetes.io/component': 'keycloak',
         })
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_postgresql("wait4-db", pim, config),
         ]),

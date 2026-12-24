@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -162,12 +163,17 @@ local dns = import "dns.libsonnet";
             // burstable, because a planning turn is mostly waiting on Groq and
             // RecipeWrangler rather than computing.
             + container.resources.withRequests({ cpu: "100m", memory: "512Mi", "ephemeral-storage": "256Mi" })  // disk: see api.libsonnet
-            + container.resources.withLimits({ memory: "1Gi" }),
+            + container.resources.withLimits({ memory: "1Gi" })
+            // The image runs as the non-root user `foodchat`. runAsNonRoot is
+            // not set because that user is a name, not a number, and the
+            // kubelet refuses to start a container it cannot verify.
+            + hardening.securityContext.rootNoCaps(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'fc',
         'app.kubernetes.io/component': 'foodchat',
         })
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_postgresql("wait4-db", pim, config),
         ])

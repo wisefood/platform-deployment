@@ -42,7 +42,8 @@ local geoip_fetcher(pim, config) =
     + container.withVolumeMounts([
         volumeMount.new("geoip-vol", "/geoip", false),
     ])
-    + hardening.resources("50m", "64Mi", "256Mi");
+    + hardening.resources("50m", "64Mi", "256Mi")
+    + hardening.securityContext.rootNoCaps();
 
 {
     generate_manifest(pim,config): {
@@ -171,13 +172,17 @@ local geoip_fetcher(pim, config) =
             + container.lifecycle.preStop.exec.withCommand(["sleep", "5"])
             + container.withVolumeMounts([
                 volumeMount.new("geoip-vol", "/geoip", true),
-            ]),
+            ])
+            // Runs as root (the image sets no user) but needs no capability:
+            // see lib/hardening.libsonnet.
+            + hardening.securityContext.rootNoCaps(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'api',
         'app.kubernetes.io/component': 'wisefood-api',
         })
         + deploy.spec.template.spec.withTerminationGracePeriodSeconds(210)
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_postgresql("wait4-db", pim, config),
             podinit.wait4_http("wait4-elastic", "http://elastic:"+std.toString(pim.ports.ELASTIC)+"/_cluster/health"),
@@ -218,12 +223,14 @@ local geoip_fetcher(pim, config) =
                         // The job talks to Postgres by DNS and needs none of
                         // them.
                         enableServiceLinks: false,
+                        automountServiceAccountToken: false,
                         containers: [
                             container.new("retention", pim.images.API)
                             // Absolute: the image's WORKDIR is /app/src, not /app.
                             + container.withCommand(["python", "/app/scripts/apply_analytics_retention.py"])
                             // Batched DELETEs; the work happens in Postgres.
                             + hardening.resources("50m", "128Mi", "512Mi")
+                            + hardening.securityContext.rootNoCaps()
                             + container.withEnvMap({
                                 LOG_FORMAT: pim.observability.LOG_FORMAT,
                                 ANALYTICS_RETENTION_DAYS: std.toString(pim.observability.ANALYTICS_RETENTION_DAYS),

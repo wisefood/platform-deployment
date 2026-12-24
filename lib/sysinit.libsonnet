@@ -34,6 +34,7 @@ local dns = import "dns.libsonnet";
                 + container.withImagePullPolicy("Always")
                 // Restores the bundled indices into Elasticsearch.
                 + hardening.resources("100m", "256Mi", "2Gi")
+                + hardening.securityContext.rootNoCaps()
                 + container.withEnvMap({
                     ES_URL:"http://elastic:9200"
                 })
@@ -41,7 +42,8 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withInitContainers([
                 podinit.wait4_http("wait4-elastic", "http://elastic:9200/_cluster/health?wait_for_status=yellow&timeout=60s"),
             ])
-            + job.spec.template.spec.withServiceAccountName("sysinit")
+            // Talks to Elasticsearch only: no Kubernetes API, so no token.
+            + job.spec.template.spec.withAutomountServiceAccountToken(false)
             + job.spec.template.spec.withRestartPolicy("Never"),
 
         dbinitjob: job.new("db-init-job")
@@ -53,6 +55,7 @@ local dns = import "dns.libsonnet";
                 container.new("db-init-container", pim.images.API)
                 + container.withImagePullPolicy("Always")
                 + hardening.resources("50m", "128Mi", "512Mi")
+                + hardening.securityContext.rootNoCaps()
                 + container.withEnvMap({
                     POSTGRES_HOST: pim.db.POSTGRES_HOST,
                     POSTGRES_PORT: std.toString(pim.ports.DB),
@@ -71,7 +74,8 @@ local dns = import "dns.libsonnet";
                 podinit.wait4_postgresql("wait4-db", pim, config),
                 podinit.wait4_http("wait4-keycloak", "http://keycloak:9000/health/ready"),
             ])
-            + job.spec.template.spec.withServiceAccountName("sysinit")
+            // Talks to Postgres only: no Kubernetes API, so no token.
+            + job.spec.template.spec.withAutomountServiceAccountToken(false)
             + job.spec.template.spec.withRestartPolicy("Never"),
         
         authinitjob: job.new("auth-init-job")
@@ -83,6 +87,7 @@ local dns = import "dns.libsonnet";
                 container.new("auth-init-container", pim.images.KEYCLOAK_INIT)
                 + container.withImagePullPolicy("Always")
                 + hardening.resources("50m", "128Mi", "512Mi")
+                + hardening.securityContext.rootNoCaps()
                 + container.withEnvMap({
                     KEYCLOAK_ADMIN : pim.keycloak.KEYCLOAK_ADMIN,
                     KEYCLOAK_ADMIN_PASSWORD : envSource.secretKeyRef.withName(config.secrets.keycloak.sysadmin_pass)+envSource.secretKeyRef.withKey("password"),

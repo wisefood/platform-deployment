@@ -36,6 +36,8 @@ local dns = import "dns.libsonnet";
                 readiness=hardening.http("/app/", pim.ports.UI) + hardening.timing(10, 3, 3),
                 liveness=hardening.http("/app/", pim.ports.UI) + hardening.timing(20, 3, 5),
             )
+            // nginx: root master, workers as `nginx`.
+            + hardening.securityContext.rootDropsPriv(hardening.NGINX_CAPS)
             + container.withPorts([
                 containerPort.newNamed(pim.ports.UI, "ui"),
             ])
@@ -61,7 +63,8 @@ local dns = import "dns.libsonnet";
         podLabels={
         'app.kubernetes.io/name': 'ui',
         'app.kubernetes.io/component': 'wisefood-ui',
-        }),
+        })
+        + hardening.noServiceAccountToken(deploy),
 
         ui_svc: svcs.serviceFor(self.deployment),
     }

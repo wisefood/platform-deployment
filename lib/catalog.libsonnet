@@ -70,12 +70,14 @@ local dns = import "dns.libsonnet";
                 startup=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(10, 60, 3),
                 readiness=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(10, 3, 3),
                 liveness=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(20, 6, 10),
-            ),
+            )
+            + hardening.securityContext.rootNoCaps(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'dc',
         'app.kubernetes.io/component': 'data-catalog',
         })
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_http("wait4-elastic", "http://elastic:"+std.toString(pim.ports.ELASTIC)+"/_cluster/health"),
             podinit.wait4_http("wait4-keycloak", "http://keycloak:9000/health/ready"),

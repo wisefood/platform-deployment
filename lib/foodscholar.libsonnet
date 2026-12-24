@@ -234,6 +234,7 @@ local envSource = k.core.v1.envVarSource;
                 readiness=hardening.http("/health", pim.ports.FOODSCHOLAR) + hardening.timing(15, 3, 5),
                 liveness=hardening.http("/", pim.ports.FOODSCHOLAR) + hardening.timing(20, 6, 10),
             )
+            + hardening.securityContext.rootNoCaps()
             + container.withPorts([
                 containerPort.newNamed(pim.ports.FOODSCHOLAR, "fs"),
             ]),
@@ -242,6 +243,7 @@ local envSource = k.core.v1.envVarSource;
         'app.kubernetes.io/name': 'fs',
         'app.kubernetes.io/component': 'foodscholar',
         })
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_postgresql("wait4-db", pim, config),
             podinit.wait4_http("wait4-elastic", "http://elastic:"+std.toString(pim.ports.ELASTIC)+"/_cluster/health"),

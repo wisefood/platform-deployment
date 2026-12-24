@@ -46,6 +46,7 @@ local dns = import "dns.libsonnet";
                 readiness=hardening.http("/minio/health/ready", pim.ports.MINIOAPI) + hardening.timing(10, 3, 5),
                 liveness=hardening.http("/minio/health/live", pim.ports.MINIOAPI) + hardening.timing(20, 6, 5),
            )
+           + hardening.securityContext.rootDropsPriv(hardening.MINIO_CAPS)
            + container.withVolumeMounts([
                 volumeMount.new("minio-storage-vol","/data",false)
            ])
@@ -56,7 +57,8 @@ local dns = import "dns.libsonnet";
         })
         + stateful.spec.template.spec.withVolumes([
             vol.fromPersistentVolumeClaim("minio-storage-vol","minio-storage")
-        ]),
+        ])
+        + hardening.noServiceAccountToken(stateful),
 
         minio_svc: svcs.serviceFor(self.minio_deployment),
     }

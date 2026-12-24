@@ -152,6 +152,7 @@ local envSource = k.core.v1.envVarSource;
                 readiness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 3, 5, initialDelay=60),
                 liveness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(30, 6, 10),
             )
+            + hardening.securityContext.rootNoCaps()
             + container.withPorts([
                 containerPort.newNamed(pim.ports.RECIPEWRANGLER, "fs"),
             ]),
@@ -159,7 +160,8 @@ local envSource = k.core.v1.envVarSource;
         podLabels={
         'app.kubernetes.io/name': 'rw',
         'app.kubernetes.io/component': 'recipewrangler',
-        }),
+        })
+        + hardening.noServiceAccountToken(deploy),
 
         fs_svc: svcs.serviceFor(self.deployment),
 
@@ -198,6 +200,7 @@ local envSource = k.core.v1.envVarSource;
                 readiness=hardening.exec(["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]) + hardening.timing(10, 3, 5),
                 liveness=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 6, 5),
             )
+            + hardening.securityContext.rootDropsPriv(hardening.POSTGRES_CAPS)
             + container.withVolumeMounts([
                 volumeMount.new("postgres-rw-storage-vol", "/var/lib/postgresql/data", false)
             ])
@@ -208,7 +211,8 @@ local envSource = k.core.v1.envVarSource;
         })
         + stateful.spec.template.spec.withVolumes([
             vol.fromPersistentVolumeClaim("postgres-rw-storage-vol", "postgres-rw-storage")
-        ]),
+        ])
+        + hardening.noServiceAccountToken(stateful),
 
         postgres_svc: svcs.headlessService.new("db-rw", "postgres-rw", pim.ports.DB)
     }

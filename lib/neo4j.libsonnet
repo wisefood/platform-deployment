@@ -59,6 +59,7 @@ local envSource = k.core.v1.envVarSource;
                 readiness=hardening.tcp(pim.ports.NEO4J_BOLT) + hardening.timing(10, 3, 5),
                 liveness=hardening.tcp(pim.ports.NEO4J_BOLT) + hardening.timing(20, 6, 5),
             )
+            + hardening.securityContext.rootDropsPriv(hardening.NEO4J_CAPS)
             + container.withVolumeMounts([
                 volumeMount.new("neo4j-vol", "/data", false),
             ])
@@ -80,10 +81,14 @@ local envSource = k.core.v1.envVarSource;
             // Only does work on an empty volume (a 0.7 GB dump load); sized
             // like the server so a first start is not OOM-killed.
             + hardening.resources("250m", "1Gi", "6Gi")
+            // Runs neo4j-admin as root on a volume the server's entrypoint
+            // has chowned to `neo4j`.
+            + hardening.securityContext.rootDropsPriv(hardening.POSTGRES_CAPS)
             + container.withVolumeMounts([
                 volumeMount.new("neo4j-vol", "/data", false),
             ])
-        ]),
+        ])
+        + hardening.noServiceAccountToken(stateful),
 
 
         neo4j_svc: svcs.serviceFor(self.statefulset),

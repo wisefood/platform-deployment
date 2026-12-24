@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 
@@ -50,6 +51,7 @@ local envSource = k.core.v1.envVarSource;
            ])
            + container.securityContext.withRunAsUser(1000)
            + container.securityContext.withRunAsGroup(1000)
+           + hardening.securityContext.nonRoot()
         ],
         podLabels={
             'app.kubernetes.io/name': 'data-index',
@@ -60,7 +62,8 @@ local envSource = k.core.v1.envVarSource;
         ])
         + stateful.spec.template.spec.securityContext.withFsGroup(1000)
         + stateful.spec.template.spec.securityContext.withRunAsUser(1000)
-        + stateful.spec.template.spec.securityContext.withRunAsNonRoot(true),
+        + stateful.spec.template.spec.securityContext.withRunAsNonRoot(true)
+        + hardening.noServiceAccountToken(stateful),
 
         elastic_svc: svcs.headlessService.new("elastic", "elastic", pim.ports.ELASTIC),
     }
