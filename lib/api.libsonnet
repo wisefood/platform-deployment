@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -40,7 +41,9 @@ local geoip_fetcher(pim, config) =
     })
     + container.withVolumeMounts([
         volumeMount.new("geoip-vol", "/geoip", false),
-    ]);
+    ])
+    + hardening.resources("50m", "64Mi", "256Mi")
+    + hardening.securityContext.rootNoCaps();
 
 {
     generate_manifest(pim,config): {
@@ -106,7 +109,22 @@ local geoip_fetcher(pim, config) =
                 //
                 // MUST be the same value as in lib/foodchat.libsonnet: a
                 // mismatch makes FoodChat reject every request this sends.
-                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                //
+                // Required, not optional (24 Dec 2026, audit FC-1 / IN-5): the
+                // reference was optional, the Secret was never created, and
+                // production ran for weeks with FoodChat believing any
+                // member_id from anything in the cluster. A missing Secret
+                // now stops the pod from starting, so a rollout stalls on the
+                // old pod instead of silently running unprotected. Create it
+                // before deploying: docs/security-plan-2026-12.md.
+                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password"),
+                // The same signed assertion for RecipeWrangler and FoodScholar,
+                // one key each (lib/recipewrangler.libsonnet,
+                // lib/foodscholar.libsonnet hold the other half). Optional
+                // until both sides ship: unset here or there, both behave as
+                // before.
+                RECIPEWRANGLER_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.recipewrangler_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                FOODSCHOLAR_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodscholar_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
                 MINIO_ENDPOINT: "http://minio:"+std.toString(pim.ports.MINIOAPI),
                 MINIO_BUCKET: pim.api.MINIO_BUCKET,
                 MINIO_ROOT: 'root',
@@ -130,22 +148,68 @@ local geoip_fetcher(pim, config) =
                 GUEST_ENABLED: std.toString(pim.guest.ENABLED),
                 GUEST_TTL_SECONDS: std.toString(pim.guest.TTL_SECONDS),
                 GUEST_MAX_ACTIVE: std.toString(pim.guest.MAX_ACTIVE),
+                // Production surface (audit GW-14, wisefood-api#4): no
+                // interactive API docs or schema (off unless "true"; set
+                // explicitly), and CORS limited to the app's own origin. The
+                // gateway's built-in default still names dev.wisefood.gr.
+                // Builds before #4 ignore both; the ingress blocks /rest/docs,
+                // /rest/redoc and /rest/openapi.json for them meanwhile.
+                API_DOCS_ENABLED: "false",
+                CORS_ORIGINS: dns.root_domain_scheme(config),
+                // Recipe image previews (GW-2): #4 serves /images/preview only
+                // on a signed link or with a token. The UI build in production
+                // still requests unsigned previews; its fix (signing through
+                // POST /images/preview/sign) is in progress. Until that UI is
+                // live, keep anonymous previews on, or cards fall back to the
+                // original image URL (slower, nothing broken). Remove this
+                // line once the signing UI is deployed. The preview fetcher's
+                // other guards (public addresses only, size and time caps)
+                // apply either way.
+                IMAGE_PREVIEW_ALLOW_ANONYMOUS: "true",
+                // Guest claim (GW-15): #4 marks a claimed guest's email as
+                // needing verification (GUEST_CLAIM_REQUIRE_EMAIL_VERIFICATION,
+                // default true, left at the default). This depends on
+                // Keycloak's realm SMTP working (mail.wisefood.gr, smtp-pass):
+                // without it, a claimed guest can never sign in again. If mail
+                // breaks, set it to "false" here until it is fixed.
+                //
+                // Client address (GW-9): the gateway's TRUSTED_PROXY_CIDRS
+                // defaults to the private ranges, which covers the ingress
+                // controller (hostNetwork on wnode07, 192.168.0.4, reaching
+                // pods from 10.244.5.0/24) — and also every other pod, since
+                // nothing yet stops a pod in any namespace calling the gateway
+                // directly. Narrow it once NetworkPolicies are enforced (IN-4).
             })
             // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
             // kubelet ranks this pod first for eviction whenever the node runs
             // short of disk, whoever fills it (wnode04 evicted the API and
             // RecipeWrangler that way). The request sits above what it uses.
             + container.resources.withRequestsMixin({ "ephemeral-storage": "256Mi" })
+            // Memory, set 24 Dec 2026: it had no limit at all, and FastAPI
+            // reads a whole request body into memory before authentication
+            // runs (audit GW-1). Measured 0.26 GiB. The ingress now caps
+            // bodies (lib/ingress.libsonnet); this caps the process, so a
+            // runaway request costs this pod a restart, not the node.
+            + hardening.resources("200m", "512Mi", "2Gi")
             + container.withPorts([
                 containerPort.newNamed(pim.ports.API, "api"),
             ])
-            // Readiness: uvicorn opens its port only once startup is done, so
-            // an open port means it can serve. Without a probe the new pod got
-            // traffic while still starting and people saw "We lost contact".
-            + container.readinessProbe.tcpSocket.withPort(pim.ports.API)
-            + container.readinessProbe.withInitialDelaySeconds(3)
-            + container.readinessProbe.withPeriodSeconds(5)
-            + container.readinessProbe.withFailureThreshold(3)
+            // Probes. Without a readiness probe the new pod got traffic while
+            // still starting and people saw "We lost contact"; a TCP check
+            // fixed that. /api/v1/system/ping is the HTTP equivalent: it
+            // answers once the app is routing, touches no dependency, and the
+            // request middleware neither records nor rate-limits it (it is in
+            // its unrecorded and exempt lists). The path is the one the pod
+            // sees: the ingress strips /rest before proxying.
+            //
+            // Liveness on the same route, lenient: a FoodChat turn can hold
+            // a worker for two minutes, so only six missed checks in a row
+            // (two minutes) count as wedged.
+            + hardening.probes(
+                startup=hardening.http("/api/v1/system/ping", pim.ports.API) + hardening.timing(5, 60, 3),
+                readiness=hardening.http("/api/v1/system/ping", pim.ports.API) + hardening.timing(5, 3, 3),
+                liveness=hardening.http("/api/v1/system/ping", pim.ports.API) + hardening.timing(20, 6, 10),
+            )
             // Every FoodChat turn passes through here and can take a minute
             // or two: let the Service drop this pod first, then give those
             // requests time (grace period below). PID 1 is `sh -c uvicorn`,
@@ -154,13 +218,17 @@ local geoip_fetcher(pim, config) =
             + container.lifecycle.preStop.exec.withCommand(["sleep", "5"])
             + container.withVolumeMounts([
                 volumeMount.new("geoip-vol", "/geoip", true),
-            ]),
+            ])
+            // Runs as root (the image sets no user) but needs no capability:
+            // see lib/hardening.libsonnet.
+            + hardening.securityContext.rootNoCaps(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'api',
         'app.kubernetes.io/component': 'wisefood-api',
         })
         + deploy.spec.template.spec.withTerminationGracePeriodSeconds(210)
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_postgresql("wait4-db", pim, config),
             podinit.wait4_http("wait4-elastic", "http://elastic:"+std.toString(pim.ports.ELASTIC)+"/_cluster/health"),
@@ -201,10 +269,14 @@ local geoip_fetcher(pim, config) =
                         // The job talks to Postgres by DNS and needs none of
                         // them.
                         enableServiceLinks: false,
+                        automountServiceAccountToken: false,
                         containers: [
                             container.new("retention", pim.images.API)
                             // Absolute: the image's WORKDIR is /app/src, not /app.
                             + container.withCommand(["python", "/app/scripts/apply_analytics_retention.py"])
+                            // Batched DELETEs; the work happens in Postgres.
+                            + hardening.resources("50m", "128Mi", "512Mi")
+                            + hardening.securityContext.rootNoCaps()
                             + container.withEnvMap({
                                 LOG_FORMAT: pim.observability.LOG_FORMAT,
                                 ANALYTICS_RETENTION_DAYS: std.toString(pim.observability.ANALYTICS_RETENTION_DAYS),

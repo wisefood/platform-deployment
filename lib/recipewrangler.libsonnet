@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -120,11 +121,60 @@ local envSource = k.core.v1.envVarSource;
                 NUTRITION_PROFILES_TABLE: "nutrients-recipe-profiles",
                 ELASTIC_URL: "http://elastic:"+std.toString(pim.ports.ELASTIC),
             })
+            // Who is calling. RecipeWrangler does no authentication of its
+            // own and believes the identity the gateway forwards; with this
+            // set, it accepts that identity only when the gateway's HMAC
+            // signature checks out. Same value as RECIPEWRANGLER_ASSERTION_
+            // SECRET in lib/api.libsonnet. Optional until both sides ship:
+            // unset on either side, both behave as before.
+            + container.withEnvMap({
+                RECIPEWRANGLER_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.recipewrangler_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                // No model downloads at runtime. NOT YET: the embedding model
+                // (BAAI/bge-small-en-v1.5, EMBED_MODEL_NAME above) has to be
+                // baked into the image first, or startup fails offline. The
+                // image already sets it for the matching model's own cache.
+                // Uncomment once the build includes the embedding model:
+                // HF_HUB_OFFLINE: "1",
+            })
             // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
             // kubelet ranks this pod first for eviction whenever the node runs
             // short of disk, whoever fills it (wnode04 evicted the API and
             // RecipeWrangler that way). The request sits above what it uses.
             + container.resources.withRequestsMixin({ "ephemeral-storage": "1Gi" })
+            // Memory, set 24 Dec 2026 (it had none, so it was BestEffort and
+            // first in line for eviction). torch, the bge-small embedding
+            // model and the matching vocabularies are resident from start;
+            // warm-up then fills the search, sustainability and simulate
+            // pools. Measured 0.57 GiB 14 minutes after a start and ~1.0 GiB
+            // warm (audit, 24 Dec). The limit leaves room for the simulate
+            // and adaptation paths, which build large frames per request.
+            + hardening.resources("250m", "1536Mi", "4Gi")
+            // Probes. On 24 Dec 2026 a rollout killed the old pod one second
+            // after the new container started, before anything was warm.
+            //
+            //   readiness  GET /ready (RecipeWrangler-Backend#26): 503 until
+            //              every startup warm-up (service tables, search app,
+            //              swap pools, /simulate release records, embedding
+            //              model) has finished once; failed warm-ups retry
+            //              after 30/120/300 s. During a rollout the old pod
+            //              serves until then. Builds older than #26 have no
+            //              /ready and would never become ready: deploy that
+            //              image and this probe together.
+            //   liveness   GET /health: static and async (answers even while
+            //              a /profile request is busy), so only a wedged
+            //              process is restarted.
+            //   startup    GET /health, ten minutes: covers the embedding
+            //              model loading before uvicorn serves. It is not on
+            //              /ready on purpose: a warm-up that is slow because
+            //              db-rw is cold or down would turn into restart
+            //              loops, which make it slower still. Readiness
+            //              already keeps a cold pod out of rotation.
+            + hardening.probes(
+                startup=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 60, 5),
+                readiness=hardening.http("/ready", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 3, 5),
+                liveness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(20, 6, 5),
+            )
+            + hardening.securityContext.rootNoCaps()
             + container.withPorts([
                 containerPort.newNamed(pim.ports.RECIPEWRANGLER, "fs"),
             ]),
@@ -132,7 +182,8 @@ local envSource = k.core.v1.envVarSource;
         podLabels={
         'app.kubernetes.io/name': 'rw',
         'app.kubernetes.io/component': 'recipewrangler',
-        }),
+        })
+        + hardening.noServiceAccountToken(deploy),
 
         fs_svc: svcs.serviceFor(self.deployment),
 
@@ -143,7 +194,7 @@ local envSource = k.core.v1.envVarSource;
 
         postgres_deployment: stateful.new(name="db-rw", containers=[
             container.new("postgres-rw", pim.images.RECIPEWRANGLER_DB)
-            + container.withImagePullPolicy("Always")
+            + hardening.pullPolicy(pim.images.RECIPEWRANGLER_DB)
             + container.withEnvMap({
                 /* We are using /var/lib/postgresql/data as mountpoint, and initdb does not like it,
                 so we just use a subdirectory...
@@ -155,12 +206,23 @@ local envSource = k.core.v1.envVarSource;
             + container.withPorts([
                 containerPort.newNamed(pim.ports.DB, "psql")      
             ])
-            // liveness check
-            + container.livenessProbe.exec.withCommand([
-                "pg_isready", "-U", "postgres"
-            ])
-            + container.livenessProbe.withInitialDelaySeconds(30)
-            + container.livenessProbe.withPeriodSeconds(10)
+            // The nutrient database (7.2 GB on disk). Postgres itself uses
+            // ~30 MiB RSS here; the 2.8 GiB working set measured 24 Dec 2026
+            // is the OS cache of the hot tables (release_records alone is
+            // 1.3 GB of TOAST, 60 s cold vs 16 s warm). That cache is
+            // charged to this container, so the limit is what bounds it: 4Gi
+            // keeps today's cache and leaves room for pg_restore during a
+            // refresh. Lower it and RecipeWrangler gets slower, not broken.
+            + hardening.resources("200m", "1Gi", "4Gi")
+            // Probes: see lib/db.libsonnet. Startup allows 30 minutes here:
+            // crash recovery on a 7 GB database, or a first start that
+            // restores the nutrient dump, must not be cut short.
+            + hardening.probes(
+                startup=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 180, 5),
+                readiness=hardening.exec(["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]) + hardening.timing(10, 3, 5),
+                liveness=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 6, 5),
+            )
+            + hardening.securityContext.rootDropsPriv(hardening.POSTGRES_CAPS)
             + container.withVolumeMounts([
                 volumeMount.new("postgres-rw-storage-vol", "/var/lib/postgresql/data", false)
             ])
@@ -171,7 +233,8 @@ local envSource = k.core.v1.envVarSource;
         })
         + stateful.spec.template.spec.withVolumes([
             vol.fromPersistentVolumeClaim("postgres-rw-storage-vol", "postgres-rw-storage")
-        ]),
+        ])
+        + hardening.noServiceAccountToken(stateful),
 
         postgres_svc: svcs.headlessService.new("db-rw", "postgres-rw", pim.ports.DB)
     }

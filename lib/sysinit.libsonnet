@@ -1,4 +1,5 @@
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local podinit = import "podinit.libsonnet";
 local rbac = import "rbac.libsonnet";
 local images = import "images.libsonnet";
@@ -30,7 +31,10 @@ local dns = import "dns.libsonnet";
             })
             + job.spec.template.spec.withContainers(containers=[
                 container.new("es-init-container", pim.images.ELASTIC_INIT)
-                + container.withImagePullPolicy("Always")
+                + hardening.pullPolicy(pim.images.ELASTIC_INIT)
+                // Restores the bundled indices into Elasticsearch.
+                + hardening.resources("100m", "256Mi", "2Gi")
+                + hardening.securityContext.rootNoCaps()
                 + container.withEnvMap({
                     ES_URL:"http://elastic:9200"
                 })
@@ -38,7 +42,8 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withInitContainers([
                 podinit.wait4_http("wait4-elastic", "http://elastic:9200/_cluster/health?wait_for_status=yellow&timeout=60s"),
             ])
-            + job.spec.template.spec.withServiceAccountName("sysinit")
+            // Talks to Elasticsearch only: no Kubernetes API, so no token.
+            + job.spec.template.spec.withAutomountServiceAccountToken(false)
             + job.spec.template.spec.withRestartPolicy("Never"),
 
         dbinitjob: job.new("db-init-job")
@@ -49,6 +54,8 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withContainers(containers=[
                 container.new("db-init-container", pim.images.API)
                 + container.withImagePullPolicy("Always")
+                + hardening.resources("50m", "128Mi", "512Mi")
+                + hardening.securityContext.rootNoCaps()
                 + container.withEnvMap({
                     POSTGRES_HOST: pim.db.POSTGRES_HOST,
                     POSTGRES_PORT: std.toString(pim.ports.DB),
@@ -67,7 +74,8 @@ local dns = import "dns.libsonnet";
                 podinit.wait4_postgresql("wait4-db", pim, config),
                 podinit.wait4_http("wait4-keycloak", "http://keycloak:9000/health/ready"),
             ])
-            + job.spec.template.spec.withServiceAccountName("sysinit")
+            // Talks to Postgres only: no Kubernetes API, so no token.
+            + job.spec.template.spec.withAutomountServiceAccountToken(false)
             + job.spec.template.spec.withRestartPolicy("Never"),
         
         authinitjob: job.new("auth-init-job")
@@ -77,7 +85,9 @@ local dns = import "dns.libsonnet";
             })
             + job.spec.template.spec.withContainers(containers=[
                 container.new("auth-init-container", pim.images.KEYCLOAK_INIT)
-                + container.withImagePullPolicy("Always")
+                + hardening.pullPolicy(pim.images.KEYCLOAK_INIT)
+                + hardening.resources("50m", "128Mi", "512Mi")
+                + hardening.securityContext.rootNoCaps()
                 + container.withEnvMap({
                     KEYCLOAK_ADMIN : pim.keycloak.KEYCLOAK_ADMIN,
                     KEYCLOAK_ADMIN_PASSWORD : envSource.secretKeyRef.withName(config.secrets.keycloak.sysadmin_pass)+envSource.secretKeyRef.withKey("password"),
@@ -119,11 +129,29 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withRestartPolicy("Never"),
 
 
+        // What the Keycloak bootstrap job (the only user of this account)
+        // does with the API: for each confidential client it creates
+        // kc-<client>-secret, or, if it exists, replaces it (create, then
+        // update on a 409; core-components keycloak-init/run.py). Nothing
+        // else: no reads, lists, deletes or ConfigMaps (audit IN-19). Until
+        // 24 Dec 2026 it could read and rewrite every Secret in wf-prod.
+        //
+        // `create` cannot be limited by name (the name is not known when it
+        // is authorised), so the job can still add new Secrets; it can no
+        // longer read or overwrite any other.
         initrbac: rbac.namespacedRBAC("sysinit", [
-            rbac.resourceRule(
-                ["create","get","list","update","delete"],
-                [""],
-                ["secrets","configmaps"])
+            rbac.resourceRule(["create"], [""], ["secrets"]),
+            rbac.resourceRule(["update"], [""], ["secrets"])
+            + { resourceNames: [
+                "kc-" + client + "-secret"
+                for client in [
+                    pim.keycloak.KC_WISEFOOD_PRIVATE_CLIENT_ID,
+                    pim.keycloak.KC_FOODSCHOLAR_CLIENT_ID,
+                    pim.keycloak.KC_RECIPEWRANGLER_CLIENT_ID,
+                    pim.keycloak.KC_FOODCHAT_CLIENT_ID,
+                    pim.keycloak.KC_MINIO_CLIENT_ID,
+                ]
+            ] },
         ]),
     }
 }

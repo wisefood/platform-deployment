@@ -12,6 +12,7 @@ import string
 import random
 import textwrap
 import base64
+import os
 
 REPO_ROOT = Path(__file__).resolve().parent
 ENV_DIR = REPO_ROOT / "environments"
@@ -152,6 +153,14 @@ def load_yaml(yaml_path: Path) -> dict:
 
     with open(yaml_path, "r") as f:
         return yaml.safe_load(f)
+
+
+# Value that asks `secrets` to generate a random key instead of reading one
+# from the config: for keys only the platform's own services share (the
+# member-assertion HMAC keys, the analytics ingest key). The value is created
+# once, in the cluster, and never written to the config file; an existing
+# Secret is never overwritten, so re-running does not rotate it.
+GENERATE_SENTINEL = "@@GENERATE@@"
 
 
 def is_secret_set(value) -> bool:
@@ -335,7 +344,10 @@ secrets:
   - openai-key: "##YOUR_OPENAI_API_KEY_HERE##" # API key for OpenAI inference
   - langfuse-public-key: "##YOUR_LANGFUSE_PUBLIC_KEY_HERE##" # Langfuse public key (optional, observability)
   - langfuse-secret-key: "##YOUR_LANGFUSE_SECRET_KEY_HERE##" # Langfuse secret key (optional, observability)
-  - foodchat-assertion-secret: "##YOUR_RANDOM_SECRET_HERE##" # Shared HMAC key: wisefood-api signs the member it authorized, foodchat verifies it. Same value on both; unset means foodchat trusts any member_id it is handed.
+  - foodchat-assertion-secret: "@@GENERATE@@" # REQUIRED. Shared HMAC key: wisefood-api signs the member it authorized, foodchat verifies it. @@GENERATE@@ creates a random one in the cluster; the pods do not start without it.
+  - recipewrangler-assertion-secret: "@@GENERATE@@" # Shared HMAC key: wisefood-api signs the caller, RecipeWrangler verifies it. Optional; unset keeps the unsigned behaviour.
+  - foodscholar-assertion-secret: "@@GENERATE@@" # Shared HMAC key: wisefood-api signs the caller, FoodScholar verifies it. Optional; unset keeps the unsigned behaviour.
+  - analytics-ingest-secret: "@@GENERATE@@" # Shared key for service-to-gateway activity reports. Optional; unset closes the internal ingest endpoint.
   - maxmind-license-key: "##YOUR_MAXMIND_LICENSE_KEY_HERE##" # MaxMind GeoLite2 licence (optional, free account) for country geolocation of browser sessions; unset leaves the country column empty
   - neo4j-auth: "neo4j/<PASSWORD>" # Username and password for Neo4j database
     """
@@ -437,6 +449,8 @@ def generate_env_main(env_name, env_spec):
                         langfuse_public_key: "langfuse-public-key",
                         langfuse_secret_key: "langfuse-secret-key",
                         foodchat_assertion: "foodchat-assertion-secret",
+                        recipewrangler_assertion: "recipewrangler-assertion-secret",
+                        foodscholar_assertion: "foodscholar-assertion-secret",
                         analytics_ingest: "analytics-ingest-secret",
                         maxmind_license: "maxmind-license-key"
                     }},
@@ -564,6 +578,8 @@ def generate_secrets(env_spec: dict):
     secrets = env_spec.get("secrets", {})
     for secret in secrets:
         for secret_name, secret_value in secret.items():
+            if secret_value == GENERATE_SENTINEL:
+                secret_value = os.urandom(32).hex()
             # Optional secrets: skip entries left empty or still holding a
             # placeholder (e.g. "##...##" / "@@...@@"). Workloads referencing
             # them must use an optional secretKeyRef so they start without it.

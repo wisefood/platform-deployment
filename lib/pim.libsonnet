@@ -126,12 +126,18 @@
     // the `maxmind-license-key` secret is present; when it is not, the
     // container logs one line and the API runs with the country column
     // NULL. Never a reason for the pod not to start.
-    // Store whole client addresses rather than the /24 or /48 they sit on.
-    // A truncated network is enough to place a session on a map and not
-    // enough to tell two households apart, which is the wrong trade for a
-    // pilot whose experts need to recognise their own test sessions. Consent
-    // still governs whether the address is attributed to a named person.
-    ANALYTICS_KEEP_FULL_IP: true,
+    // Store only the /24 (IPv4) or /48 (IPv6) network a client sits on, never
+    // the whole address. That is what the analytics documentation promises
+    // ("The IP address is never stored"), and it is enough to place a session
+    // on a map without telling two households apart.
+    //
+    // This was `true` for the pilot, so experts could recognise their own
+    // test sessions. Turned off 24 Dec 2026 (audit AN-4): consent stripping
+    // never removed the address, erasure missed guests' and non-consenting
+    // visitors' rows, and every expert could see each visit's exact IP next
+    // to its searches for 365 days. Addresses already stored stay whole until
+    // the one-off truncation in docs/security-plan-2026-12.md is run.
+    ANALYTICS_KEEP_FULL_IP: false,
     GEOIP_DB_PATH: '/geoip/GeoLite2-Country.mmdb',
     // Refetch when the file on the volume is older than this. MaxMind
     // republishes twice a week; a month is plenty for country-level answers.

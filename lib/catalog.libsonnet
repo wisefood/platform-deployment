@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -54,12 +55,41 @@ local dns = import "dns.libsonnet";
             })
             + container.withPorts([
                 containerPort.newNamed(pim.ports.CATALOG, "dc"),
-            ]),
+            ])
+            // Measured 0.44 GiB, 24 Dec 2026 (torch + the MiniLM embedding
+            // worker in the same process). The limit is sized for the artifact
+            // upload, which reads the whole file into memory before storing
+            // it (up to the 1 GB cap) until that path streams.
+            + hardening.resources("100m", "1Gi", "3Gi")
+            // /api/v1/system/ping is static ("pong"); /system/health touches
+            // Elasticsearch, Redis and MinIO and so is no liveness check (a
+            // restart does not bring them back). Path as the pod sees it: the
+            // ingress strips /dc. Startup allows ten minutes because the
+            // embedding model is downloaded from Hugging Face at start.
+            + hardening.probes(
+                startup=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(10, 60, 3),
+                readiness=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(10, 3, 3),
+                liveness=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(20, 6, 10),
+            )
+            + hardening.securityContext.rootNoCaps(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'dc',
         'app.kubernetes.io/component': 'data-catalog',
         })
+        + hardening.noServiceAccountToken(deploy)
+        // Recreate, not RollingUpdate (wisefood-data-api#1): an old and a new
+        // pod must never serve together, because the old code rejects fields
+        // the new one writes. A deploy is therefore a short outage of /dc
+        // (stop, then start and become ready; the image bakes its embedding
+        // model from #2 on). rollingUpdate is set to null explicitly so that
+        // `kubectl apply` removes the defaulted rollingUpdate block, which
+        // the API refuses next to type Recreate.
+        //
+        // From wisefood-data-api#2 on, the image runs as uid 10001: add
+        // hardening.securityContext.nonRoot(10001) to the container once
+        // that image is the one deployed.
+        + { spec+: { strategy: { type: "Recreate", rollingUpdate: null } } }
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_http("wait4-elastic", "http://elastic:"+std.toString(pim.ports.ELASTIC)+"/_cluster/health"),
             podinit.wait4_http("wait4-keycloak", "http://keycloak:9000/health/ready"),

@@ -11,10 +11,15 @@
  */
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local container = k.core.v1.container;
 local envSource = k.core.v1.envVarSource;
 
-local PODINIT_IMAGE = 'petroud/stelar-tuc:podinit';
+// petroud/stelar-tuc:podinit (wait4x), pinned by digest 24 Dec 2026: every
+// WiseFood pod runs it as an init container, from a personal Docker Hub
+// account, so a push to that tag reached every pod at its next start
+// (audit IN-11). Mirroring it into the wisefood org is in the plan document.
+local PODINIT_IMAGE = 'petroud/stelar-tuc@sha256:1f9c3b6975394fcc2cdb864c98adbf60cddafd4c025cf6f627b4cb35bdee5170';
 
 /************
     Describe option syntax and translation
@@ -72,7 +77,13 @@ local global_default_flags = {
 
 {
     _base_container(name)::
-        container.new(name, PODINIT_IMAGE),
+        container.new(name, PODINIT_IMAGE)
+        + hardening.pullPolicy(PODINIT_IMAGE)
+        // wait4x is one small Go binary polling a socket: a few MB. Sized so
+        // the pods that wait on something are never BestEffort while they
+        // wait.
+        + hardening.resources("10m", "16Mi", "64Mi")
+        + hardening.securityContext.rootNoCaps(),
 
     // Http endpoints
     wait4_http(name, url, flags={}):

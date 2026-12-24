@@ -1,4 +1,5 @@
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 
 local urllib = "urllib.libsonnet";
 local podinit = import "podinit.libsonnet";
@@ -23,6 +24,7 @@ local redis_deployment(pim) = deploy.new(
    name="redis",
     containers = [
         container.new('redis', pim.images.REDIS)
+        + hardening.pullPolicy(pim.images.REDIS)
 
         + container.livenessProbe.exec.withCommand(
             ["/usr/local/bin/redis-cli", "-e", "QUIT"]
@@ -40,6 +42,14 @@ local redis_deployment(pim) = deploy.new(
         + container.withPorts([
             containerPort.newNamed(pim.ports.REDIS, "redis"),
         ])
+        // Caches (API, RecipeWrangler recipes, DB 7) and the catalog's
+        // embedding queue (DB 2). Measured 11 MiB, 24 Dec 2026. The limit
+        // also covers the fork Redis makes for its periodic RDB snapshot.
+        + hardening.resources("50m", "64Mi", "512Mi")
+        // The official image starts as root only to chown /data and drop to
+        // the `redis` user (uid 999); started as 999 it skips both, and /data
+        // already belongs to it.
+        + hardening.securityContext.nonRoot(999)
 
     ],
     podLabels = {
@@ -47,6 +57,7 @@ local redis_deployment(pim) = deploy.new(
         'app.kubernetes.io/component': 'redis',
     }
 )
++ hardening.noServiceAccountToken(deploy)
 ;
 
 

@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -66,12 +67,29 @@ local KEYCLOAK_CONFIG(pim,config) = {
             + container.withPorts([
                 containerPort.newNamed(pim.ports.KEYCLOAK, "kc"),
                 containerPort.newNamed(9000, "kchealth")
-            ]),
+            ])
+            // Measured 0.76 GiB resident, 24 Dec 2026. Keycloak 25 sizes its
+            // heap as a percentage of the container limit (kc.sh default
+            // -XX:MaxRAMPercentage=70): 2Gi gives a 1.4 GiB heap and ~0.6 GiB
+            // for metaspace, threads and buffers. With no limit the same
+            // rule sized the heap from the node's 16 GB (up to 11 GB).
+            + hardening.resources("250m", "1Gi", "2Gi")
+            // Keycloak's management port (KC_HEALTH_ENABLED). A start can
+            // rebuild the server for the --features flag, hence the ten
+            // minutes of startup; until /health/started, nothing else runs.
+            + hardening.probes(
+                startup=hardening.http("/health/started", 9000) + hardening.timing(10, 60, 5),
+                readiness=hardening.http("/health/ready", 9000) + hardening.timing(10, 3, 5),
+                liveness=hardening.http("/health/live", 9000) + hardening.timing(20, 6, 5),
+            )
+            // The image runs as uid 1000.
+            + hardening.securityContext.nonRoot(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'kc',
         'app.kubernetes.io/component': 'keycloak',
         })
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_postgresql("wait4-db", pim, config),
         ]),

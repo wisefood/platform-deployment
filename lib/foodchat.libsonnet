@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -49,10 +50,23 @@ local dns = import "dns.libsonnet";
                 // that ordering.
                 DATABASE_PASSWORD: envSource.secretKeyRef.withName(config.secrets.db.system)+envSource.secretKeyRef.withKey("password"),
                 DATABASE_URL: "postgresql://"+pim.db.WISEFOOD_USER+":$(DATABASE_PASSWORD)@"+pim.db.POSTGRES_HOST+":"+std.toString(pim.ports.DB)+"/"+pim.db.FOODCHAT_DB,
-                // Langfuse tracing (same wiring as foodscholar.libsonnet)
-                LANGFUSE_PUBLIC_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_public_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
-                LANGFUSE_SECRET_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_secret_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
-                LANGFUSE_BASE_URL: pim.langfuse.LANGFUSE_BASE_URL,
+                // Langfuse: OFF for now (24 Dec 2026, audit FC-6). The address
+                // in pim.langfuse (langfuse-web.langfuse.svc.cluster.local) does
+                // not resolve on k8s-w: there is no langfuse namespace any more,
+                // and langfuse.wisefood.gr resolves but does not answer. Every
+                // prompt fetch waited on that dead host.
+                //
+                // The two keys go too, not only the address: FoodChat traces
+                // whenever both keys are set, and with no address the Langfuse
+                // SDK defaults to Langfuse Cloud, which would send full prompts
+                // (members' health context) to a third party. Without the keys,
+                // tracing is off and FoodChat uses its in-code prompts.
+                //
+                // To turn it back on, deploy Langfuse where the cluster can
+                // reach it, then restore all three:
+                // LANGFUSE_PUBLIC_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_public_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                // LANGFUSE_SECRET_KEY: envSource.secretKeyRef.withName(config.secrets.api.langfuse_secret_key)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                // LANGFUSE_BASE_URL: pim.langfuse.LANGFUSE_BASE_URL,
                 // Models. Every model the app talks to is named here; nothing is
                 // hardcoded in the image (same rule as foodscholar.libsonnet).
                 // Groq shut down llama-3.3-70b-versatile and llama-3.1-8b-instant
@@ -112,11 +126,16 @@ local dns = import "dns.libsonnet";
                 //
                 // Setting this IS the enable step: there is no separate flag,
                 // because a security control with its own feature flag ships
-                // disabled and stays that way. Unset on either side, both
-                // services behave exactly as they did before, so they can be
-                // rolled out in either order. It MUST be the same value in
+                // disabled and stays that way. It MUST be the same value in
                 // lib/api.libsonnet — a mismatch rejects every request.
-                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                //
+                // Required (24 Dec 2026, audit FC-1): it used to be optional,
+                // the Secret was never created, and production accepted any
+                // member_id for weeks. Without the Secret the pod now does not
+                // start. Order: create the Secret, restart the gateway (it
+                // starts signing, which an unchecking FoodChat ignores), then
+                // roll FoodChat.
+                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password"),
                 // INFO rather than failing the boot. The image defaults to INFO,
                 // so this exists to raise verbosity without a rebuild.
                 LOG_LEVEL: "INFO",
@@ -145,6 +164,11 @@ local dns = import "dns.libsonnet";
             // optional dependencies, so a RecipeWrangler blip does not pull the
             // whole chat out of the load balancer. Boot runs migrations and
             // builds four services, hence the initial delay.
+            //
+            // From foodchat#3 on it also fails while member_assertions is
+            // "missing" (no FOODCHAT_ASSERTION_SECRET): a build deployed
+            // without the Secret never takes traffic and the rollout stalls
+            // on the old pod, by design. Create the Secret first.
             + container.readinessProbe.httpGet.withPath("/foodchat/ready")
             + container.readinessProbe.httpGet.withPort(pim.ports.FOODCHAT)
             + container.readinessProbe.withInitialDelaySeconds(10)
@@ -162,12 +186,17 @@ local dns = import "dns.libsonnet";
             // burstable, because a planning turn is mostly waiting on Groq and
             // RecipeWrangler rather than computing.
             + container.resources.withRequests({ cpu: "100m", memory: "512Mi", "ephemeral-storage": "256Mi" })  // disk: see api.libsonnet
-            + container.resources.withLimits({ memory: "1Gi" }),
+            + container.resources.withLimits({ memory: "1Gi" })
+            // The image runs as the non-root user `foodchat`. runAsNonRoot is
+            // not set because that user is a name, not a number, and the
+            // kubelet refuses to start a container it cannot verify.
+            + hardening.securityContext.rootNoCaps(),
         ],
         podLabels={
         'app.kubernetes.io/name': 'fc',
         'app.kubernetes.io/component': 'foodchat',
         })
+        + hardening.noServiceAccountToken(deploy)
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_postgresql("wait4-db", pim, config),
         ])
