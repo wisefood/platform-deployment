@@ -221,6 +221,16 @@ local envSource = k.core.v1.envVarSource;
             // either side, both behave as before.
             + container.withEnvMap({
                 FOODSCHOLAR_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodscholar_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                // Explicit, although foodscholar#3 makes it the default: older
+                // builds defaulted to DEBUG on (SQL echo, debug logs of the
+                // questions people ask).
+                DEBUG: "false",
+                // Neo4j as a read-only user instead of the admin `neo4j-auth`
+                // (foodscholar#3, docs/security.md §2). NOT YET: create the
+                // `foodscholar_ro` user and a Secret for it first (plan doc,
+                // B.4). Then uncomment, and drop KG_NEO4J_AUTH above:
+                // KG_NEO4J_USER: "foodscholar_ro",
+                // KG_NEO4J_PASSWORD: envSource.secretKeyRef.withName("foodscholar-neo4j-ro")+envSource.secretKeyRef.withKey("password"),
             })
             // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
             // kubelet ranks this pod first for eviction whenever the node runs
@@ -232,14 +242,17 @@ local envSource = k.core.v1.envVarSource;
             // model and the knowledge-graph stream can hold 20,000 nodes, so
             // the ceiling is well above the idle figure.
             + hardening.resources("100m", "512Mi", "3Gi")
-            // Readiness on /health, which reports the knowledge-graph index
-            // and the workers (it reads Elasticsearch, and never raises).
-            // Liveness on / instead: a static page, so an Elasticsearch
-            // outage cannot get FoodScholar restarted in a loop.
+            // Probes (foodscholar#3):
+            //   /health/live   the process and its event loop answer; no I/O.
+            //   /health/ready  503 until startup has finished; Redis and
+            //                  Postgres are reported but do not fail it, so a
+            //                  degraded answer is not turned into no answer.
+            // Builds older than #3 have neither route: deploy that image and
+            // these probes together. /health stays an informational page.
             + hardening.probes(
-                startup=hardening.http("/", pim.ports.FOODSCHOLAR) + hardening.timing(10, 60, 5),
-                readiness=hardening.http("/health", pim.ports.FOODSCHOLAR) + hardening.timing(15, 3, 5),
-                liveness=hardening.http("/", pim.ports.FOODSCHOLAR) + hardening.timing(20, 6, 10),
+                startup=hardening.http("/health/live", pim.ports.FOODSCHOLAR) + hardening.timing(10, 60, 5),
+                readiness=hardening.http("/health/ready", pim.ports.FOODSCHOLAR) + hardening.timing(10, 3, 5),
+                liveness=hardening.http("/health/live", pim.ports.FOODSCHOLAR) + hardening.timing(20, 6, 5),
             )
             + hardening.securityContext.rootNoCaps()
             + container.withPorts([

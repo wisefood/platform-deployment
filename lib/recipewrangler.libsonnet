@@ -129,6 +129,12 @@ local envSource = k.core.v1.envVarSource;
             // unset on either side, both behave as before.
             + container.withEnvMap({
                 RECIPEWRANGLER_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.recipewrangler_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                // No model downloads at runtime. NOT YET: the embedding model
+                // (BAAI/bge-small-en-v1.5, EMBED_MODEL_NAME above) has to be
+                // baked into the image first, or startup fails offline. The
+                // image already sets it for the matching model's own cache.
+                // Uncomment once the build includes the embedding model:
+                // HF_HUB_OFFLINE: "1",
             })
             // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
             // kubelet ranks this pod first for eviction whenever the node runs
@@ -146,20 +152,27 @@ local envSource = k.core.v1.envVarSource;
             // Probes. On 24 Dec 2026 a rollout killed the old pod one second
             // after the new container started, before anything was warm.
             //
-            // /health answers as soon as uvicorn routes; the warm-up (search
-            // app, sustainability and simulate pools, and the db-rw cache
-            // behind them) carries on in background threads for a few
-            // minutes. Nothing reports when it is done, so readiness waits a
-            // fixed minute first: during a rollout the old pod serves
-            // meanwhile, so the wait costs nothing. Replace the delay with a
-            // real "warm" endpoint once RecipeWrangler has one.
-            //
-            // Liveness is lenient (three minutes): /health is a sync route and
-            // shares the thread pool with long simulate/adapt requests.
+            //   readiness  GET /ready (RecipeWrangler-Backend#26): 503 until
+            //              every startup warm-up (service tables, search app,
+            //              swap pools, /simulate release records, embedding
+            //              model) has finished once; failed warm-ups retry
+            //              after 30/120/300 s. During a rollout the old pod
+            //              serves until then. Builds older than #26 have no
+            //              /ready and would never become ready: deploy that
+            //              image and this probe together.
+            //   liveness   GET /health: static and async (answers even while
+            //              a /profile request is busy), so only a wedged
+            //              process is restarted.
+            //   startup    GET /health, ten minutes: covers the embedding
+            //              model loading before uvicorn serves. It is not on
+            //              /ready on purpose: a warm-up that is slow because
+            //              db-rw is cold or down would turn into restart
+            //              loops, which make it slower still. Readiness
+            //              already keeps a cold pod out of rotation.
             + hardening.probes(
                 startup=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 60, 5),
-                readiness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 3, 5, initialDelay=60),
-                liveness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(30, 6, 10),
+                readiness=hardening.http("/ready", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 3, 5),
+                liveness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(20, 6, 5),
             )
             + hardening.securityContext.rootNoCaps()
             + container.withPorts([
