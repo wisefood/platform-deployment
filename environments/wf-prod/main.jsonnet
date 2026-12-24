@@ -187,6 +187,7 @@ local secrets = import 'secrets.libsonnet';
         import 'sysinit.libsonnet',
         import 'apisix-gw.libsonnet',
         import 'namespace.libsonnet',
+        import 'alerts.libsonnet',
     ],
     /*
     Translate to manifests. This will call the
