@@ -78,6 +78,18 @@ local dns = import "dns.libsonnet";
         'app.kubernetes.io/component': 'data-catalog',
         })
         + hardening.noServiceAccountToken(deploy)
+        // Recreate, not RollingUpdate (wisefood-data-api#1): an old and a new
+        // pod must never serve together, because the old code rejects fields
+        // the new one writes. A deploy is therefore a short outage of /dc
+        // (stop, then start and become ready; the image bakes its embedding
+        // model from #2 on). rollingUpdate is set to null explicitly so that
+        // `kubectl apply` removes the defaulted rollingUpdate block, which
+        // the API refuses next to type Recreate.
+        //
+        // From wisefood-data-api#2 on, the image runs as uid 10001: add
+        // hardening.securityContext.nonRoot(10001) to the container once
+        // that image is the one deployed.
+        + { spec+: { strategy: { type: "Recreate", rollingUpdate: null } } }
         + deploy.spec.template.spec.withInitContainers([
             podinit.wait4_http("wait4-elastic", "http://elastic:"+std.toString(pim.ports.ELASTIC)+"/_cluster/health"),
             podinit.wait4_http("wait4-keycloak", "http://keycloak:9000/health/ready"),
