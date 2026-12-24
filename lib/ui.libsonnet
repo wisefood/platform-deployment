@@ -31,6 +31,11 @@ local dns = import "dns.libsonnet";
             + container.resources.withRequestsMixin({ "ephemeral-storage": "64Mi" })
             // nginx serving the built app: 13 MiB measured, 24 Dec 2026.
             + hardening.resources("25m", "64Mi", "256Mi")
+            // nginx answers /app/ with the SPA shell as soon as it starts.
+            + hardening.probes(
+                readiness=hardening.http("/app/", pim.ports.UI) + hardening.timing(10, 3, 3),
+                liveness=hardening.http("/app/", pim.ports.UI) + hardening.timing(20, 3, 5),
+            )
             + container.withPorts([
                 containerPort.newNamed(pim.ports.UI, "ui"),
             ])

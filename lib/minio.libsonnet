@@ -40,6 +40,12 @@ local dns = import "dns.libsonnet";
            // (the S3 ingress takes up to 5 GB objects) buffer parts in
            // memory, hence the headroom.
            + hardening.resources("100m", "512Mi", "2Gi")
+           // MinIO's own unauthenticated health endpoints on the S3 port.
+           + hardening.probes(
+                startup=hardening.http("/minio/health/live", pim.ports.MINIOAPI) + hardening.timing(10, 30, 5),
+                readiness=hardening.http("/minio/health/ready", pim.ports.MINIOAPI) + hardening.timing(10, 3, 5),
+                liveness=hardening.http("/minio/health/live", pim.ports.MINIOAPI) + hardening.timing(20, 6, 5),
+           )
            + container.withVolumeMounts([
                 volumeMount.new("minio-storage-vol","/data",false)
            ])

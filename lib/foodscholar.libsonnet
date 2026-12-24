@@ -225,6 +225,15 @@ local envSource = k.core.v1.envVarSource;
             // model and the knowledge-graph stream can hold 20,000 nodes, so
             // the ceiling is well above the idle figure.
             + hardening.resources("100m", "512Mi", "3Gi")
+            // Readiness on /health, which reports the knowledge-graph index
+            // and the workers (it reads Elasticsearch, and never raises).
+            // Liveness on / instead: a static page, so an Elasticsearch
+            // outage cannot get FoodScholar restarted in a loop.
+            + hardening.probes(
+                startup=hardening.http("/", pim.ports.FOODSCHOLAR) + hardening.timing(10, 60, 5),
+                readiness=hardening.http("/health", pim.ports.FOODSCHOLAR) + hardening.timing(15, 3, 5),
+                liveness=hardening.http("/", pim.ports.FOODSCHOLAR) + hardening.timing(20, 6, 10),
+            )
             + container.withPorts([
                 containerPort.newNamed(pim.ports.FOODSCHOLAR, "fs"),
             ]),

@@ -49,6 +49,16 @@ local envSource = k.core.v1.envVarSource;
                 containerPort.newNamed(pim.ports.NEO4J, "neo4j"),
                 containerPort.newNamed(pim.ports.NEO4J_BOLT, "bolt"),
             ])
+            // Bolt is what RecipeWrangler and FoodScholar connect to, and it
+            // opens once the DBMS is up (as in Neo4j's own Helm chart).
+            // Startup allows 15 minutes for store recovery. NOTE for data
+            // refreshes: stopping the server process inside the pod (rather
+            // than one database) now gets the pod restarted after ~2 minutes.
+            + hardening.probes(
+                startup=hardening.tcp(pim.ports.NEO4J_BOLT) + hardening.timing(10, 90, 5),
+                readiness=hardening.tcp(pim.ports.NEO4J_BOLT) + hardening.timing(10, 3, 5),
+                liveness=hardening.tcp(pim.ports.NEO4J_BOLT) + hardening.timing(20, 6, 5),
+            )
             + container.withVolumeMounts([
                 volumeMount.new("neo4j-vol", "/data", false),
             ])

@@ -60,7 +60,17 @@ local dns = import "dns.libsonnet";
             // worker in the same process). The limit is sized for the artifact
             // upload, which reads the whole file into memory before storing
             // it (up to the 1 GB cap) until that path streams.
-            + hardening.resources("100m", "1Gi", "3Gi"),
+            + hardening.resources("100m", "1Gi", "3Gi")
+            // /api/v1/system/ping is static ("pong"); /system/health touches
+            // Elasticsearch, Redis and MinIO and so is no liveness check (a
+            // restart does not bring them back). Path as the pod sees it: the
+            // ingress strips /dc. Startup allows ten minutes because the
+            // embedding model is downloaded from Hugging Face at start.
+            + hardening.probes(
+                startup=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(10, 60, 3),
+                readiness=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(10, 3, 3),
+                liveness=hardening.http("/api/v1/system/ping", pim.ports.CATALOG) + hardening.timing(20, 6, 10),
+            ),
         ],
         podLabels={
         'app.kubernetes.io/name': 'dc',

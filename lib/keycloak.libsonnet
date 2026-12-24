@@ -73,7 +73,15 @@ local KEYCLOAK_CONFIG(pim,config) = {
             // -XX:MaxRAMPercentage=70): 2Gi gives a 1.4 GiB heap and ~0.6 GiB
             // for metaspace, threads and buffers. With no limit the same
             // rule sized the heap from the node's 16 GB (up to 11 GB).
-            + hardening.resources("250m", "1Gi", "2Gi"),
+            + hardening.resources("250m", "1Gi", "2Gi")
+            // Keycloak's management port (KC_HEALTH_ENABLED). A start can
+            // rebuild the server for the --features flag, hence the ten
+            // minutes of startup; until /health/started, nothing else runs.
+            + hardening.probes(
+                startup=hardening.http("/health/started", 9000) + hardening.timing(10, 60, 5),
+                readiness=hardening.http("/health/ready", 9000) + hardening.timing(10, 3, 5),
+                liveness=hardening.http("/health/live", 9000) + hardening.timing(20, 6, 5),
+            ),
         ],
         podLabels={
         'app.kubernetes.io/name': 'kc',

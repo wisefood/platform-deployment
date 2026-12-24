@@ -89,12 +89,20 @@ local DB_CONFIG(pim) = {
             // the OS cache the database reads through.
             + hardening.resources("100m", "512Mi", "2Gi")
 
-            // liveness check
-            + container.livenessProbe.exec.withCommand([
-                "pg_isready", "-U", "postgres"
-            ])
-            + container.livenessProbe.withInitialDelaySeconds(30)
-            + container.livenessProbe.withPeriodSeconds(10)
+            // Probes.
+            //   startup/liveness: pg_isready on the local socket, which the
+            //     server answers through crash recovery and first-time init.
+            //     Startup gives recovery ten minutes; before it existed, the
+            //     liveness check alone killed a server still replaying WAL
+            //     after 60 s. Liveness then allows a minute of silence.
+            //   readiness: over TCP, which is how every client connects. The
+            //     Service is headless, so its DNS name only resolves while
+            //     the pod is ready.
+            + hardening.probes(
+                startup=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 60, 5),
+                readiness=hardening.exec(["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]) + hardening.timing(10, 3, 5),
+                liveness=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 6, 5),
+            )
 
             + container.withVolumeMounts([
                 volumeMount.new("postgres-storage-vol", "/var/lib/postgresql/data", false)

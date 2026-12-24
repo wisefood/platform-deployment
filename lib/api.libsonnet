@@ -147,13 +147,22 @@ local geoip_fetcher(pim, config) =
             + container.withPorts([
                 containerPort.newNamed(pim.ports.API, "api"),
             ])
-            // Readiness: uvicorn opens its port only once startup is done, so
-            // an open port means it can serve. Without a probe the new pod got
-            // traffic while still starting and people saw "We lost contact".
-            + container.readinessProbe.tcpSocket.withPort(pim.ports.API)
-            + container.readinessProbe.withInitialDelaySeconds(3)
-            + container.readinessProbe.withPeriodSeconds(5)
-            + container.readinessProbe.withFailureThreshold(3)
+            // Probes. Without a readiness probe the new pod got traffic while
+            // still starting and people saw "We lost contact"; a TCP check
+            // fixed that. /api/v1/system/ping is the HTTP equivalent: it
+            // answers once the app is routing, touches no dependency, and the
+            // request middleware neither records nor rate-limits it (it is in
+            // its unrecorded and exempt lists). The path is the one the pod
+            // sees: the ingress strips /rest before proxying.
+            //
+            // Liveness on the same route, lenient: a FoodChat turn can hold
+            // a worker for two minutes, so only six missed checks in a row
+            // (two minutes) count as wedged.
+            + hardening.probes(
+                startup=hardening.http("/api/v1/system/ping", pim.ports.API) + hardening.timing(5, 60, 3),
+                readiness=hardening.http("/api/v1/system/ping", pim.ports.API) + hardening.timing(5, 3, 3),
+                liveness=hardening.http("/api/v1/system/ping", pim.ports.API) + hardening.timing(20, 6, 10),
+            )
             // Every FoodChat turn passes through here and can take a minute
             // or two: let the Service drop this pod first, then give those
             // requests time (grace period below). PID 1 is `sh -c uvicorn`,

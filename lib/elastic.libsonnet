@@ -38,6 +38,13 @@ local envSource = k.core.v1.envVarSource;
            + container.withPorts([
                 containerPort.newNamed(pim.ports.ELASTIC, "es"),
            ])
+           // local=true answers from this node without waiting for a master,
+           // and the call returns 200 whatever the colour (single node: always
+           // yellow while indices ask for replicas). Liveness is a plain TCP
+           // check so a slow cluster-health call never restarts the node.
+           + { startupProbe: { httpGet: { path: "/_cluster/health?local=true", port: pim.ports.ELASTIC }, periodSeconds: 10, failureThreshold: 60, timeoutSeconds: 5 } }
+           + { readinessProbe: { httpGet: { path: "/_cluster/health?local=true", port: pim.ports.ELASTIC }, periodSeconds: 10, failureThreshold: 3, timeoutSeconds: 5 } }
+           + { livenessProbe: { tcpSocket: { port: pim.ports.ELASTIC }, periodSeconds: 20, failureThreshold: 6, timeoutSeconds: 5 } }
            + container.withVolumeMounts([
                 volumeMount.new("elastic-storage-vol","/usr/share/elasticsearch/data",false)
            ])

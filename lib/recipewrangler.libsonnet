@@ -134,6 +134,24 @@ local envSource = k.core.v1.envVarSource;
             // warm (audit, 24 Dec). The limit leaves room for the simulate
             // and adaptation paths, which build large frames per request.
             + hardening.resources("250m", "1536Mi", "4Gi")
+            // Probes. On 24 Dec 2026 a rollout killed the old pod one second
+            // after the new container started, before anything was warm.
+            //
+            // /health answers as soon as uvicorn routes; the warm-up (search
+            // app, sustainability and simulate pools, and the db-rw cache
+            // behind them) carries on in background threads for a few
+            // minutes. Nothing reports when it is done, so readiness waits a
+            // fixed minute first: during a rollout the old pod serves
+            // meanwhile, so the wait costs nothing. Replace the delay with a
+            // real "warm" endpoint once RecipeWrangler has one.
+            //
+            // Liveness is lenient (three minutes): /health is a sync route and
+            // shares the thread pool with long simulate/adapt requests.
+            + hardening.probes(
+                startup=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 60, 5),
+                readiness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(10, 3, 5, initialDelay=60),
+                liveness=hardening.http("/health", pim.ports.RECIPEWRANGLER) + hardening.timing(30, 6, 10),
+            )
             + container.withPorts([
                 containerPort.newNamed(pim.ports.RECIPEWRANGLER, "fs"),
             ]),
@@ -172,12 +190,14 @@ local envSource = k.core.v1.envVarSource;
             // keeps today's cache and leaves room for pg_restore during a
             // refresh. Lower it and RecipeWrangler gets slower, not broken.
             + hardening.resources("200m", "1Gi", "4Gi")
-            // liveness check
-            + container.livenessProbe.exec.withCommand([
-                "pg_isready", "-U", "postgres"
-            ])
-            + container.livenessProbe.withInitialDelaySeconds(30)
-            + container.livenessProbe.withPeriodSeconds(10)
+            // Probes: see lib/db.libsonnet. Startup allows 30 minutes here:
+            // crash recovery on a 7 GB database, or a first start that
+            // restores the nutrient dump, must not be cut short.
+            + hardening.probes(
+                startup=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 180, 5),
+                readiness=hardening.exec(["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]) + hardening.timing(10, 3, 5),
+                liveness=hardening.exec(["pg_isready", "-U", "postgres"]) + hardening.timing(10, 6, 5),
+            )
             + container.withVolumeMounts([
                 volumeMount.new("postgres-rw-storage-vol", "/var/lib/postgresql/data", false)
             ])
