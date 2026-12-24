@@ -82,10 +82,15 @@ local ingress(pim, config, name, annotations, host, paths, tls_name=null, issue_
 
       path                         body   request buffering
       UI (/, /app, flows SDK)      10m    on
-      /rest (gateway)              2m     on
-      /rest/api/v1/images (POST)   8m     on    images are capped at 5 MB
+      /rest (gateway)              2m     on    the gateway's own cap is 2 MB
+      /rest image upload and the   8m     on    images 5 MB (gateway 6 MB);
+        console's bulk recipe                   bulk status changes up to
+        disable/enable                          100k ids (gateway 8 MB)
       /dc (data catalog)           10m    on
       /dc/api/v1/artifacts/upload  1100m  off   artifacts are capped at 1 GB
+
+    A few paths are not served from outside at all (wisefood-internal-only
+    below): service-to-service endpoints and API documentation.
 
     With request buffering on, nginx reads the whole (bounded) body before it
     opens the upstream connection: the pods never hold a half-sent request,
@@ -117,6 +122,9 @@ local app_annotations = {
     "nginx.ingress.kubernetes.io/x-forwarded-prefix": "/$1",
     "nginx.ingress.kubernetes.io/rewrite-target": "/$2",
     "nginx.ingress.kubernetes.io/proxy-connect-timeout": "120s",
+    // Keep at least the gateway's RW_MEMBER_TIMEOUT_SECONDS (110) + 10, or
+    // a slow RecipeWrangler call ends in an nginx 504 before the gateway
+    // can answer it itself.
     "nginx.ingress.kubernetes.io/proxy-read-timeout": "120s",
     "nginx.ingress.kubernetes.io/proxy-request-buffering": "on",
     // Per-client-IP rate limits (guest access makes the app
@@ -254,16 +262,20 @@ local body(size) = { "nginx.ingress.kubernetes.io/proxy-body-size": size };
             issue_cert = false
         ),
 
-        // POST /api/v1/images: PNG/JPEG up to 5 MB (admin and expert only).
-        // Anchored, so only the upload itself gets the larger body; reads
-        // of /images/{id} and /images/preview fall to the rule above. Longer
-        // regex paths are matched first, whatever Ingress they are in.
-        ingress_rest_images: ingress(pim, config,
-            "wisefood-rest-images",
+        // The two gateway routes allowed bigger bodies (wisefood-api#4's
+        // body limit table): POST /api/v1/images, PNG/JPEG up to 5 MB, and
+        // the console's bulk POST /api/v1/recipewrangler/recipes/disable|
+        // enable, up to 100k ids. Both admin and expert only. Anchored, so
+        // only those requests get the larger body; reads of /images/{id}
+        // and /images/preview fall to the rule above. Longer regex paths are
+        // matched first, whatever Ingress they are in.
+        ingress_rest_large: ingress(pim, config,
+            "wisefood-rest-large",
             annotations = app_annotations + streaming + body("8m"),
             host = dns.root_domain(config),
             paths = [
                 ["/rest(/)(api/v1/images/?)$", "ImplementationSpecific", "wisefood-api", "api-api"],
+                ["/rest(/)(api/v1/recipewrangler/recipes/(disable|enable)/?)$", "ImplementationSpecific", "wisefood-api", "api-api"],
             ],
             tls_name = tls_secret_name(pim, "wisefood"),
             issue_cert = false
@@ -277,6 +289,42 @@ local body(size) = { "nginx.ingress.kubernetes.io/proxy-body-size": size };
             host = dns.root_domain(config),
             paths = [
                 ["/dc(/|$)(.*)", "ImplementationSpecific", "data-catalog", "catalog-dc"],
+            ],
+            tls_name = tls_secret_name(pim, "wisefood"),
+            issue_cert = false
+        ),
+
+        // Paths that are not served from outside the cluster: every request
+        // through the ingress gets 403 (an allowlist naming only loopback,
+        // which no client address matches; snippets are disabled on this
+        // controller, so this is how a path is refused). Services that need
+        // them call the pods directly (http://wisefood-api:8000,
+        // http://data-catalog:8000), not through here.
+        //
+        //   /rest/api/v1/analytics/internal/  signed service-to-gateway
+        //   /rest/api/v1/analytics/runtime-flags  activity ingest and flags
+        //                                     (wisefood-api#3, AN-11)
+        //   /dc/api/v1/system/mtm             hands out service tokens
+        //                                     (wisefood-data-api#2, DC-2)
+        //   /rest and /dc docs, redoc, openapi.json   the full route map
+        //                                     (GW-14, DC-4); the new builds
+        //                                     turn them off themselves, the
+        //                                     running ones do not
+        //
+        // Not here: /dc/api/v1/system/login and the gateway's
+        // /rest/api/v1/system/mtm, which external SDK users still call.
+        ingress_internal_only: ingress(pim, config,
+            "wisefood-internal-only",
+            annotations = app_annotations + body("1m") + {
+                "nginx.ingress.kubernetes.io/whitelist-source-range": "127.0.0.1/32",
+            },
+            host = dns.root_domain(config),
+            paths = [
+                ["/rest(/)(api/v1/analytics/internal/.*)", "ImplementationSpecific", "wisefood-api", "api-api"],
+                ["/rest(/)(api/v1/analytics/runtime-flags.*)", "ImplementationSpecific", "wisefood-api", "api-api"],
+                ["/rest(/)(docs|redoc|openapi\\.json)", "ImplementationSpecific", "wisefood-api", "api-api"],
+                ["/dc(/)(api/v1/system/mtm.*)", "ImplementationSpecific", "data-catalog", "catalog-dc"],
+                ["/dc(/)(docs|redoc|openapi\\.json)", "ImplementationSpecific", "data-catalog", "catalog-dc"],
             ],
             tls_name = tls_secret_name(pim, "wisefood"),
             issue_cert = false
