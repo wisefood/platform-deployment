@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -40,7 +41,8 @@ local geoip_fetcher(pim, config) =
     })
     + container.withVolumeMounts([
         volumeMount.new("geoip-vol", "/geoip", false),
-    ]);
+    ])
+    + hardening.resources("50m", "64Mi", "256Mi");
 
 {
     generate_manifest(pim,config): {
@@ -136,6 +138,12 @@ local geoip_fetcher(pim, config) =
             // short of disk, whoever fills it (wnode04 evicted the API and
             // RecipeWrangler that way). The request sits above what it uses.
             + container.resources.withRequestsMixin({ "ephemeral-storage": "256Mi" })
+            // Memory, set 24 Dec 2026: it had no limit at all, and FastAPI
+            // reads a whole request body into memory before authentication
+            // runs (audit GW-1). Measured 0.26 GiB. The ingress now caps
+            // bodies (lib/ingress.libsonnet); this caps the process, so a
+            // runaway request costs this pod a restart, not the node.
+            + hardening.resources("200m", "512Mi", "2Gi")
             + container.withPorts([
                 containerPort.newNamed(pim.ports.API, "api"),
             ])
@@ -205,6 +213,8 @@ local geoip_fetcher(pim, config) =
                             container.new("retention", pim.images.API)
                             // Absolute: the image's WORKDIR is /app/src, not /app.
                             + container.withCommand(["python", "/app/scripts/apply_analytics_retention.py"])
+                            // Batched DELETEs; the work happens in Postgres.
+                            + hardening.resources("50m", "128Mi", "512Mi")
                             + container.withEnvMap({
                                 LOG_FORMAT: pim.observability.LOG_FORMAT,
                                 ANALYTICS_RETENTION_DAYS: std.toString(pim.observability.ANALYTICS_RETENTION_DAYS),

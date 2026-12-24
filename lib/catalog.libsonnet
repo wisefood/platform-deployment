@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -54,7 +55,12 @@ local dns = import "dns.libsonnet";
             })
             + container.withPorts([
                 containerPort.newNamed(pim.ports.CATALOG, "dc"),
-            ]),
+            ])
+            // Measured 0.44 GiB, 24 Dec 2026 (torch + the MiniLM embedding
+            // worker in the same process). The limit is sized for the artifact
+            // upload, which reads the whole file into memory before storing
+            // it (up to the 1 GB cap) until that path streams.
+            + hardening.resources("100m", "1Gi", "3Gi"),
         ],
         podLabels={
         'app.kubernetes.io/name': 'dc',

@@ -141,6 +141,7 @@ local secrets = import 'secrets.libsonnet';
         import 'ingress.libsonnet',
         import 'sysinit.libsonnet',
         import 'apisix-gw.libsonnet',
+        import 'namespace.libsonnet',
     ],
     /*
     Translate to manifests. This will call the

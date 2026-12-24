@@ -11,6 +11,7 @@
  */
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local container = k.core.v1.container;
 local envSource = k.core.v1.envVarSource;
 
@@ -72,7 +73,11 @@ local global_default_flags = {
 
 {
     _base_container(name)::
-        container.new(name, PODINIT_IMAGE),
+        container.new(name, PODINIT_IMAGE)
+        // wait4x is one small Go binary polling a socket: a few MB. Sized so
+        // the pods that wait on something are never BestEffort while they
+        // wait.
+        + hardening.resources("10m", "16Mi", "64Mi"),
 
     // Http endpoints
     wait4_http(name, url, flags={}):

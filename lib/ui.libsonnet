@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -28,6 +29,8 @@ local dns = import "dns.libsonnet";
             // short of disk, whoever fills it (wnode04 evicted the API and
             // RecipeWrangler that way). The request sits above what it uses.
             + container.resources.withRequestsMixin({ "ephemeral-storage": "64Mi" })
+            // nginx serving the built app: 13 MiB measured, 24 Dec 2026.
+            + hardening.resources("25m", "64Mi", "256Mi")
             + container.withPorts([
                 containerPort.newNamed(pim.ports.UI, "ui"),
             ])

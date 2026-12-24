@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -125,6 +126,14 @@ local envSource = k.core.v1.envVarSource;
             // short of disk, whoever fills it (wnode04 evicted the API and
             // RecipeWrangler that way). The request sits above what it uses.
             + container.resources.withRequestsMixin({ "ephemeral-storage": "1Gi" })
+            // Memory, set 24 Dec 2026 (it had none, so it was BestEffort and
+            // first in line for eviction). torch, the bge-small embedding
+            // model and the matching vocabularies are resident from start;
+            // warm-up then fills the search, sustainability and simulate
+            // pools. Measured 0.57 GiB 14 minutes after a start and ~1.0 GiB
+            // warm (audit, 24 Dec). The limit leaves room for the simulate
+            // and adaptation paths, which build large frames per request.
+            + hardening.resources("250m", "1536Mi", "4Gi")
             + container.withPorts([
                 containerPort.newNamed(pim.ports.RECIPEWRANGLER, "fs"),
             ]),
@@ -155,6 +164,14 @@ local envSource = k.core.v1.envVarSource;
             + container.withPorts([
                 containerPort.newNamed(pim.ports.DB, "psql")      
             ])
+            // The nutrient database (7.2 GB on disk). Postgres itself uses
+            // ~30 MiB RSS here; the 2.8 GiB working set measured 24 Dec 2026
+            // is the OS cache of the hot tables (release_records alone is
+            // 1.3 GB of TOAST, 60 s cold vs 16 s warm). That cache is
+            // charged to this container, so the limit is what bounds it: 4Gi
+            // keeps today's cache and leaves room for pg_restore during a
+            // refresh. Lower it and RecipeWrangler gets slower, not broken.
+            + hardening.resources("200m", "1Gi", "4Gi")
             // liveness check
             + container.livenessProbe.exec.withCommand([
                 "pg_isready", "-U", "postgres"

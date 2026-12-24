@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -66,7 +67,13 @@ local KEYCLOAK_CONFIG(pim,config) = {
             + container.withPorts([
                 containerPort.newNamed(pim.ports.KEYCLOAK, "kc"),
                 containerPort.newNamed(9000, "kchealth")
-            ]),
+            ])
+            // Measured 0.76 GiB resident, 24 Dec 2026. Keycloak 25 sizes its
+            // heap as a percentage of the container limit (kc.sh default
+            // -XX:MaxRAMPercentage=70): 2Gi gives a 1.4 GiB heap and ~0.6 GiB
+            // for metaspace, threads and buffers. With no limit the same
+            // rule sized the heap from the node's 16 GB (up to 11 GB).
+            + hardening.resources("250m", "1Gi", "2Gi"),
         ],
         podLabels={
         'app.kubernetes.io/name': 'kc',

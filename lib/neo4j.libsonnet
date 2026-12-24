@@ -1,4 +1,5 @@
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -31,7 +32,19 @@ local envSource = k.core.v1.envVarSource;
                 NEO4J_server_config_strict__validation_enabled: "false",
                 NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes",
                 NEO4J_dbms_default__database: "neo4j",
+                // Memory, set explicitly 24 Dec 2026. With nothing set Neo4j
+                // sizes its heap and page cache from the NODE's 16 GB (heap
+                // up to 4 GB, page cache up to ~6 GB) and can grow until the
+                // node runs out. Measured 1.1 GiB resident on a 3.5 GB store
+                // (FoodScholar's graph plus the dated recipe database). The
+                // container limit below covers heap + page cache + ~1 GB of
+                // JVM overhead, plus a neo4j-admin process (its own JVM, in
+                // this same container) during a data refresh.
+                NEO4J_server_memory_heap_initial__size: "1g",
+                NEO4J_server_memory_heap_max__size: "2g",
+                NEO4J_server_memory_pagecache_size: "2g",
             })
+            + hardening.resources("250m", "2Gi", "6Gi")
             + container.withPorts([
                 containerPort.newNamed(pim.ports.NEO4J, "neo4j"),
                 containerPort.newNamed(pim.ports.NEO4J_BOLT, "bolt"),
@@ -54,6 +67,9 @@ local envSource = k.core.v1.envVarSource;
                 "-c",
                 'if [ ! -d "/data/databases/neo4j" ]; then neo4j-admin database load --from-path=/import neo4j --overwrite-destination=true; fi'
                 ])
+            // Only does work on an empty volume (a 0.7 GB dump load); sized
+            // like the server so a first start is not OOM-killed.
+            + hardening.resources("250m", "1Gi", "6Gi")
             + container.withVolumeMounts([
                 volumeMount.new("neo4j-vol", "/data", false),
             ])

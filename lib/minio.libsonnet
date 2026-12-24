@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 
@@ -35,6 +36,10 @@ local dns = import "dns.libsonnet";
                 containerPort.newNamed(pim.ports.MINIOAPI, "minapi")
            ])
            + container.withCommand(['minio','server','/data','--console-address',':'+pim.ports.MINIO])
+           // Measured 0.48 GiB working set, 24 Dec 2026. Multipart uploads
+           // (the S3 ingress takes up to 5 GB objects) buffer parts in
+           // memory, hence the headroom.
+           + hardening.resources("100m", "512Mi", "2Gi")
            + container.withVolumeMounts([
                 volumeMount.new("minio-storage-vol","/data",false)
            ])

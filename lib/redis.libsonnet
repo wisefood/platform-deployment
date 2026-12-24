@@ -1,4 +1,5 @@
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 
 local urllib = "urllib.libsonnet";
 local podinit = import "podinit.libsonnet";
@@ -40,6 +41,10 @@ local redis_deployment(pim) = deploy.new(
         + container.withPorts([
             containerPort.newNamed(pim.ports.REDIS, "redis"),
         ])
+        // Caches (API, RecipeWrangler recipes, DB 7) and the catalog's
+        // embedding queue (DB 2). Measured 11 MiB, 24 Dec 2026. The limit
+        // also covers the fork Redis makes for its periodic RDB snapshot.
+        + hardening.resources("50m", "64Mi", "512Mi")
 
     ],
     podLabels = {

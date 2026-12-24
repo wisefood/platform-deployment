@@ -1,5 +1,6 @@
 
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local pvol = import "pvolumes.libsonnet";
 local svcs = import "services.libsonnet";
 local PORT = import "stdports.libsonnet";
@@ -219,6 +220,11 @@ local envSource = k.core.v1.envVarSource;
             // short of disk, whoever fills it (wnode04 evicted the API and
             // RecipeWrangler that way). The request sits above what it uses.
             + container.resources.withRequestsMixin({ "ephemeral-storage": "512Mi" })
+            // Memory, set 24 Dec 2026 (it had none). Measured 0.38 GiB idle.
+            // Guideline extraction renders PDF pages to images for the vision
+            // model and the knowledge-graph stream can hold 20,000 nodes, so
+            // the ceiling is well above the idle figure.
+            + hardening.resources("100m", "512Mi", "3Gi")
             + container.withPorts([
                 containerPort.newNamed(pim.ports.FOODSCHOLAR, "fs"),
             ]),

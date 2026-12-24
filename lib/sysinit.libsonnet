@@ -1,4 +1,5 @@
 local k = import "k.libsonnet";
+local hardening = import "hardening.libsonnet";
 local podinit = import "podinit.libsonnet";
 local rbac = import "rbac.libsonnet";
 local images = import "images.libsonnet";
@@ -31,6 +32,8 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withContainers(containers=[
                 container.new("es-init-container", pim.images.ELASTIC_INIT)
                 + container.withImagePullPolicy("Always")
+                // Restores the bundled indices into Elasticsearch.
+                + hardening.resources("100m", "256Mi", "2Gi")
                 + container.withEnvMap({
                     ES_URL:"http://elastic:9200"
                 })
@@ -49,6 +52,7 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withContainers(containers=[
                 container.new("db-init-container", pim.images.API)
                 + container.withImagePullPolicy("Always")
+                + hardening.resources("50m", "128Mi", "512Mi")
                 + container.withEnvMap({
                     POSTGRES_HOST: pim.db.POSTGRES_HOST,
                     POSTGRES_PORT: std.toString(pim.ports.DB),
@@ -78,6 +82,7 @@ local dns = import "dns.libsonnet";
             + job.spec.template.spec.withContainers(containers=[
                 container.new("auth-init-container", pim.images.KEYCLOAK_INIT)
                 + container.withImagePullPolicy("Always")
+                + hardening.resources("50m", "128Mi", "512Mi")
                 + container.withEnvMap({
                     KEYCLOAK_ADMIN : pim.keycloak.KEYCLOAK_ADMIN,
                     KEYCLOAK_ADMIN_PASSWORD : envSource.secretKeyRef.withName(config.secrets.keycloak.sysadmin_pass)+envSource.secretKeyRef.withKey("password"),
