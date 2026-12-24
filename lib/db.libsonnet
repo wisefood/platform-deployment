@@ -63,7 +63,7 @@ local DB_CONFIG(pim) = {
 
         postgres_deployment: stateful.new(name="db", containers=[
             container.new("postgres", pim.images.POSTGRES)
-            + container.withImagePullPolicy("Always")
+            + hardening.pullPolicy(pim.images.POSTGRES)
             + container.withEnvMap(DB_CONFIG(pim))
             + container.withEnvMap({
                 /* We are using /var/lib/postgresql/data as mountpoint, and initdb does not like it,

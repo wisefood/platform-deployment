@@ -83,6 +83,13 @@ local seccomp = { seccompProfile: { type: "RuntimeDefault" } };
     // object restored onto the volume by some other uid is still readable.
     MINIO_CAPS:: ["CHOWN", "DAC_OVERRIDE", "FOWNER"],
 
+    // A digest-pinned image cannot change, so it is pulled only when the
+    // node lacks it (a registry outage then cannot stop a database from
+    // restarting). A tag can move, so it keeps being pulled on every start.
+    pullPolicy(image)::
+        container.withImagePullPolicy(
+            if std.length(std.findSubstr("@sha256:", image)) > 0 then "IfNotPresent" else "Always"),
+
     // Pod level: no service-account token in pods that never call the
     // Kubernetes API (all of them except the Keycloak bootstrap job).
     noServiceAccountToken(kind)::

@@ -26,6 +26,7 @@ local envSource = k.core.v1.envVarSource;
 
         statefulset: stateful.new(name="neo4j", containers=[
             container.new("neo4j", pim.images.NEO4J)
+            + hardening.pullPolicy(pim.images.NEO4J)
             + container.withEnvMap({
                 NEO4J_AUTH: envSource.secretKeyRef.withName(config.secrets.neo4j.neo4j_auth)+envSource.secretKeyRef.withKey("password"),
                 NEO4J_PLUGINS: '["apoc"]',
@@ -73,6 +74,7 @@ local envSource = k.core.v1.envVarSource;
         ])
         + stateful.spec.template.spec.withInitContainers([
             container.new("neo4j-import", pim.images.NEO4J)
+            + hardening.pullPolicy(pim.images.NEO4J)
             + container.withCommand([
                 "bash",
                 "-c",

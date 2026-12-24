@@ -24,6 +24,7 @@ local redis_deployment(pim) = deploy.new(
    name="redis",
     containers = [
         container.new('redis', pim.images.REDIS)
+        + hardening.pullPolicy(pim.images.REDIS)
 
         + container.livenessProbe.exec.withCommand(
             ["/usr/local/bin/redis-cli", "-e", "QUIT"]

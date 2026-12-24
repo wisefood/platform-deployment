@@ -31,7 +31,7 @@ local dns = import "dns.libsonnet";
             })
             + job.spec.template.spec.withContainers(containers=[
                 container.new("es-init-container", pim.images.ELASTIC_INIT)
-                + container.withImagePullPolicy("Always")
+                + hardening.pullPolicy(pim.images.ELASTIC_INIT)
                 // Restores the bundled indices into Elasticsearch.
                 + hardening.resources("100m", "256Mi", "2Gi")
                 + hardening.securityContext.rootNoCaps()
@@ -85,7 +85,7 @@ local dns = import "dns.libsonnet";
             })
             + job.spec.template.spec.withContainers(containers=[
                 container.new("auth-init-container", pim.images.KEYCLOAK_INIT)
-                + container.withImagePullPolicy("Always")
+                + hardening.pullPolicy(pim.images.KEYCLOAK_INIT)
                 + hardening.resources("50m", "128Mi", "512Mi")
                 + hardening.securityContext.rootNoCaps()
                 + container.withEnvMap({

@@ -25,7 +25,7 @@ local envSource = k.core.v1.envVarSource;
         */
         elastic_deployment: stateful.new(name="elastic", containers=[
             container.new("elastic",pim.images.ELASTIC)
-           + container.withImagePullPolicy("Always")
+           + hardening.pullPolicy(pim.images.ELASTIC)
            + container.withEnvMap({
                 "discovery.type": "single-node",
                 // 1g heap caused multi-second GC stalls on the corpus-scale

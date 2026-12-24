@@ -181,7 +181,7 @@ local envSource = k.core.v1.envVarSource;
 
         postgres_deployment: stateful.new(name="db-rw", containers=[
             container.new("postgres-rw", pim.images.RECIPEWRANGLER_DB)
-            + container.withImagePullPolicy("Always")
+            + hardening.pullPolicy(pim.images.RECIPEWRANGLER_DB)
             + container.withEnvMap({
                 /* We are using /var/lib/postgresql/data as mountpoint, and initdb does not like it,
                 so we just use a subdirectory...

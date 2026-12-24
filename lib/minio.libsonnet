@@ -22,7 +22,7 @@ local dns = import "dns.libsonnet";
 
         minio_deployment: stateful.new(name="minio", containers=[
             container.new("minio",pim.images.MINIO)
-           + container.withImagePullPolicy("Always")
+           + hardening.pullPolicy(pim.images.MINIO)
            + container.withEnvMap({
                 MINIO_ROOT_PASSWORD: envSource.secretKeyRef.withName(config.secrets.minio.minio_root)+envSource.secretKeyRef.withKey("password"),
                 MINIO_ROOT_USER : 'root',
