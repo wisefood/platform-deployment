@@ -121,6 +121,15 @@ local envSource = k.core.v1.envVarSource;
                 NUTRITION_PROFILES_TABLE: "nutrients-recipe-profiles",
                 ELASTIC_URL: "http://elastic:"+std.toString(pim.ports.ELASTIC),
             })
+            // Who is calling. RecipeWrangler does no authentication of its
+            // own and believes the identity the gateway forwards; with this
+            // set, it accepts that identity only when the gateway's HMAC
+            // signature checks out. Same value as RECIPEWRANGLER_ASSERTION_
+            // SECRET in lib/api.libsonnet. Optional until both sides ship:
+            // unset on either side, both behave as before.
+            + container.withEnvMap({
+                RECIPEWRANGLER_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.recipewrangler_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+            })
             // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
             // kubelet ranks this pod first for eviction whenever the node runs
             // short of disk, whoever fills it (wnode04 evicted the API and

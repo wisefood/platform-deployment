@@ -113,11 +113,16 @@ local dns = import "dns.libsonnet";
                 //
                 // Setting this IS the enable step: there is no separate flag,
                 // because a security control with its own feature flag ships
-                // disabled and stays that way. Unset on either side, both
-                // services behave exactly as they did before, so they can be
-                // rolled out in either order. It MUST be the same value in
+                // disabled and stays that way. It MUST be the same value in
                 // lib/api.libsonnet — a mismatch rejects every request.
-                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                //
+                // Required (24 Dec 2026, audit FC-1): it used to be optional,
+                // the Secret was never created, and production accepted any
+                // member_id for weeks. Without the Secret the pod now does not
+                // start. Order: create the Secret, restart the gateway (it
+                // starts signing, which an unchecking FoodChat ignores), then
+                // roll FoodChat.
+                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password"),
                 // INFO rather than failing the boot. The image defaults to INFO,
                 // so this exists to raise verbosity without a rebuild.
                 LOG_LEVEL: "INFO",

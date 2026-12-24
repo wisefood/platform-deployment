@@ -109,7 +109,22 @@ local geoip_fetcher(pim, config) =
                 //
                 // MUST be the same value as in lib/foodchat.libsonnet: a
                 // mismatch makes FoodChat reject every request this sends.
-                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                //
+                // Required, not optional (24 Dec 2026, audit FC-1 / IN-5): the
+                // reference was optional, the Secret was never created, and
+                // production ran for weeks with FoodChat believing any
+                // member_id from anything in the cluster. A missing Secret
+                // now stops the pod from starting, so a rollout stalls on the
+                // old pod instead of silently running unprotected. Create it
+                // before deploying: docs/security-plan-2026-12.md.
+                FOODCHAT_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodchat_assertion)+envSource.secretKeyRef.withKey("password"),
+                // The same signed assertion for RecipeWrangler and FoodScholar,
+                // one key each (lib/recipewrangler.libsonnet,
+                // lib/foodscholar.libsonnet hold the other half). Optional
+                // until both sides ship: unset here or there, both behave as
+                // before.
+                RECIPEWRANGLER_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.recipewrangler_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+                FOODSCHOLAR_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodscholar_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
                 MINIO_ENDPOINT: "http://minio:"+std.toString(pim.ports.MINIOAPI),
                 MINIO_BUCKET: pim.api.MINIO_BUCKET,
                 MINIO_ROOT: 'root',

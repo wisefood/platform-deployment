@@ -76,6 +76,13 @@ local secrets = import 'secrets.libsonnet';
                 // FoodChat verifies the signature. Both read the same secret,
                 // and a mismatch rejects every FoodChat request.
                 foodchat_assertion: "foodchat-assertion-secret",
+                // The same arrangement for RecipeWrangler and FoodScholar: the
+                // gateway signs who the caller is, each backend verifies.
+                // Optional for now (unset on either side behaves as before);
+                // FoodChat's is required. Values are generated at deploy time
+                // and never stored here: docs/security-plan-2026-12.md.
+                recipewrangler_assertion: "recipewrangler-assertion-secret",
+                foodscholar_assertion: "foodscholar-assertion-secret",
                 analytics_ingest: "analytics-ingest-secret",
                 // MaxMind GeoLite2 licence, for country geolocation of browser
                 // sessions. Optional: without it the API starts and the country

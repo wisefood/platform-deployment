@@ -215,6 +215,13 @@ local envSource = k.core.v1.envVarSource;
                 // agree about what the depth control is showing.
                 KG_STREAM_DEFAULT_DEPTH: "2",
             })
+            // The gateway's signed statement of who is calling, verified
+            // here. Same value as FOODSCHOLAR_ASSERTION_SECRET in
+            // lib/api.libsonnet. Optional until both sides ship: unset on
+            // either side, both behave as before.
+            + container.withEnvMap({
+                FOODSCHOLAR_ASSERTION_SECRET: envSource.secretKeyRef.withName(config.secrets.api.foodscholar_assertion)+envSource.secretKeyRef.withKey("password")+envSource.secretKeyRef.withOptional(true),
+            })
             // Disk (ephemeral-storage) request, set 15 Dec 2026: with none, the
             // kubelet ranks this pod first for eviction whenever the node runs
             // short of disk, whoever fills it (wnode04 evicted the API and
